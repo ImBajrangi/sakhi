@@ -301,7 +301,9 @@ def execute_tool(
         elif name == "http_fetch":
             res = http_fetch(args["url"])
         elif name == "remember":
-            res = {"ok": True, "memory": db.put_memory(args["key"], args["value"], args.get("tags", ""))}
+            raw_tags = args.get("tags", "")
+            norm_tags = ",".join(str(x).strip() for x in raw_tags if str(x).strip()) if isinstance(raw_tags, list) else str(raw_tags or "")
+            res = {"ok": True, "memory": db.put_memory(str(args["key"]), str(args["value"]), norm_tags)}
         elif name == "recall":
             res = {"ok": True, "memories": db.list_memories(args.get("query", ""))}
         elif name == "create_trigger":
