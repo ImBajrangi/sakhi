@@ -571,7 +571,15 @@ def get_vm_status() -> Dict[str, Any]:
             mem_avail_mb = round(int(ma.group(1)) / 1024)
     except OSError:
         pass
-    vm_url = (os.environ.get("VM_EXEC_URL") or "").strip()
+    vm_url = (os.environ.get("VM_EXEC_URL") or "").strip().rstrip("/")
+    vm_health = None
+    if vm_url:
+        try:
+            r = _safe_http_get(f"{vm_url}/health", timeout=4.0)
+            if r.status_code == 200:
+                vm_health = r.json()
+        except Exception as exc:
+            vm_health = {"ok": False, "error": str(exc)[:180]}
     return {
         "runtime": "oracle_sandbox",
         "workspace_root": str(WORKSPACE_ROOT),
@@ -583,6 +591,7 @@ def get_vm_status() -> Dict[str, Any]:
         "internet_search": ["bing_web_rss", "google_news_rss", "bing_news_rss", "verge_atom", "techcrunch_rss", "hn_algolia", "github_api", "arxiv_api", "wikipedia"],
         "cloud_vm_configured": bool(vm_url),
         "cloud_vm_url": vm_url,
+        "cloud_vm_health": vm_health,
     }
 
 

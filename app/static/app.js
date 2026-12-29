@@ -1081,12 +1081,22 @@ $('settingsForm').onsubmit = (e) => {
 // Virtual System & Terminal
 async function loadVmStatus() {
   const vm = await api('/api/vm/status');
-  $('vmRuntime').textContent = vm.cloud_vm_configured ? 'Oracle + Cloud VM' : 'Oracle Sandbox';
-  $('vmRam').textContent = vm.mem_avail_mb ? `${vm.mem_avail_mb} / ${vm.mem_total_mb} MiB` : '—';
-  $('vmDisk').textContent = `${vm.disk_free_gb} / ${vm.disk_total_gb} GB`;
-  $('vmBridge').textContent = vm.cloud_vm_configured ? 'Connected' : 'Not linked';
+  const ch = vm.cloud_vm_health;
+  const cloudLive = Boolean(ch && ch.ok);
+  $('vmRuntime').textContent = cloudLive ? 'Oracle + Colab Ubuntu' : 'Oracle Sandbox';
+  if (cloudLive && ch.ram_avail_mb) {
+    $('vmRam').textContent = `${Math.round(ch.ram_avail_mb / 1024)} / ${Math.round(ch.ram_total_mb / 1024)} GB (Cloud)`;
+    $('vmDisk').textContent = `${ch.disk_free_gb} GB (Cloud)`;
+    $('vmBridge').textContent = ch.gpu ? ch.gpu.split(',')[0] : 'Live';
+  } else {
+    $('vmRam').textContent = vm.mem_avail_mb ? `${vm.mem_avail_mb} / ${vm.mem_total_mb} MiB` : '—';
+    $('vmDisk').textContent = `${vm.disk_free_gb} / ${vm.disk_total_gb} GB`;
+    $('vmBridge').textContent = vm.cloud_vm_configured ? 'Offline' : 'Not linked';
+  }
   $('vmTargetWrap').hidden = !vm.cloud_vm_configured;
-  const binBadges = Object.entries(vm.binaries || {}).map(([k, ok]) => `<span class="badge-mini ${ok ? 'badge-ok' : ''}">${escHtml(k)}: ${ok ? 'yes' : 'no'}</span>`);
+  if (cloudLive && $('termUseCloudVm')) $('termUseCloudVm').checked = true;
+  const binSrc = cloudLive && ch.binaries ? ch.binaries : (vm.binaries || {});
+  const binBadges = Object.entries(binSrc).map(([k, ok]) => `<span class="badge-mini ${ok ? 'badge-ok' : ''}">${escHtml(k)}: ${ok ? 'yes' : 'no'}</span>`);
   const srcBadges = (vm.internet_search || []).map((s) => `<span class="badge-mini badge-accent">${escHtml(s)}</span>`);
   $('vmBinsRow').innerHTML = [...binBadges, ...srcBadges].join('');
 }
