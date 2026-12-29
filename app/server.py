@@ -30,10 +30,13 @@ from .sandbox_tools import (
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = PROJECT_ROOT / ".env"
+RUNTIME_ENV_FILE = PROJECT_ROOT / "data" / "runtime.env"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 if ENV_FILE.exists():
     load_dotenv(ENV_FILE, override=False)
+if RUNTIME_ENV_FILE.exists():
+    load_dotenv(RUNTIME_ENV_FILE, override=True)
 
 engine = TriggerEngine()
 
@@ -329,8 +332,10 @@ async def api_delete_memory(key: str):
 
 @app.post("/api/settings", dependencies=[Depends(require_auth)])
 async def api_save_settings(payload: SettingsPayload):
-    if not ENV_FILE.exists():
-        ENV_FILE.touch(mode=0o600)
+    """Persist user-configured LLM provider settings inside writable data/runtime.env (chmod 600)."""
+    RUNTIME_ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    if not RUNTIME_ENV_FILE.exists():
+        RUNTIME_ENV_FILE.touch(mode=0o600)
     mapping = {
         "LLM_PROVIDER": payload.llm_provider,
         "GEMINI_API_KEY": payload.gemini_api_key,
@@ -345,10 +350,10 @@ async def api_save_settings(payload: SettingsPayload):
     for k, v in mapping.items():
         if v is not None and str(v).strip() != "":
             os.environ[k] = str(v).strip()
-            set_key(str(ENV_FILE), k, str(v).strip())
+            set_key(str(RUNTIME_ENV_FILE), k, str(v).strip())
             updated.append(k)
     try:
-        os.chmod(ENV_FILE, 0o600)
+        os.chmod(RUNTIME_ENV_FILE, 0o600)
     except OSError:
         pass
     db.log_audit("user", "settings_updated", f"keys={','.join(updated)}", ok=True)
