@@ -249,7 +249,7 @@ def _run_offline_local(goal: str, steps_out: List[Dict[str, Any]], fire_cb, chan
         r = call("create_trigger", {"name": task[:42] or "Daily Task", "trigger_type": "daily", "spec": hhmm, "goal_prompt": task, "enabled": True})
         return f"Created daily trigger ({hhmm}): {r['trigger']['id']}" if r.get("ok") else f"Error: {r.get('error')}"
 
-    m_write = re.search(r"(?:write|create|save)\s+file\s+([^\s]+)\s+(?:with|:)\s*(.+)", goal, re.IGNORECASE | re.DOTALL)
+    m_write = re.search(r"(?:write|create|save)\s+file\s+([^\s:]+)(?:\s+with(?:\s+content)?\s*:?|\s*:)\s*(.+)", goal, re.IGNORECASE | re.DOTALL)
     if m_write:
         r = call("write_file", {"path": m_write.group(1), "content": m_write.group(2).strip()})
         return f"Wrote {r.get('path')} ({r.get('bytes')} bytes)." if r.get("ok") else f"Error: {r.get('error')}"
@@ -257,7 +257,9 @@ def _run_offline_local(goal: str, steps_out: List[Dict[str, Any]], fire_cb, chan
     m_sh = re.match(r"^(?:run|exec|shell)\s*:\s*(.+)", goal, re.IGNORECASE | re.DOTALL)
     if m_sh:
         r = call("shell_exec", {"command": m_sh.group(1).strip()})
-        return f"Shell rc={r.get('returncode')}:\n{(r.get('stdout') or r.get('stderr') or r.get('error') or '').strip()}"
+        if not r.get("ok"):
+            return f"Blocked/Failed: {(r.get('error') or r.get('stderr') or '').strip()}"
+        return f"Shell rc={r.get('returncode')}:\n{(r.get('stdout') or '').strip()}"
 
     m_rem = re.match(r"^remember\s+([^=:]+)[=:]\s*(.+)", goal, re.IGNORECASE)
     if m_rem:
@@ -318,11 +320,13 @@ def run_goal(
             )
         else:
             summary = _run_offline_local(goal, steps, on_fire_trigger, on_change)
-        finished = db.finish_run(run["id"], "ok", summary, steps)
+        any_blocked = mode == "offline" and any(not bool((s.get("result") or {}).get("ok", True)) for s in steps)
+        run_status = "blocked" if any_blocked else "ok"
+        finished = db.finish_run(run["id"], run_status, summary, steps)
         finished["steps"] = steps
         finished["mode"] = mode
-        db.log_audit(source, "run_finished", f"{run['id']} [{mode}] steps={len(steps)} status=ok", ok=True)
-        return {"ok": True, "run": finished}
+        db.log_audit(source, "run_finished", f"{run['id']} [{mode}] steps={len(steps)} status={run_status}", ok=(not any_blocked))
+        return {"ok": not any_blocked, "run": finished}
     except Exception as exc:
         summary = f"Run failed ({mode}): {exc}"
         finished = db.finish_run(run["id"], "error", summary, steps)

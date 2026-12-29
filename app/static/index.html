@@ -95,8 +95,8 @@
             <label for="goalInput" class="sr-only">Goal or daily instruction</label>
             <textarea
               id="goalInput"
-              rows="3"
-              placeholder="Give Gemma a task… e.g. 'List the workspace files and create a summary in logs/summary.txt' or 'Create a daily trigger at 09:00 to check workspace files' or 'run: ls -la && date'"
+              rows="4"
+              placeholder="Give Gemma a task… e.g. 'List workspace files and summarize to logs/summary.txt', 'daily 09:00 check workspace', or 'run: ls -la && date'"
               required
             ></textarea>
             <div class="composer-bar">
@@ -277,8 +277,8 @@
             </form>
 
             <div class="cohost-box">
-              <h3>Measured Oracle VM Capacity (`129.203.20.231`)</h3>
-              <p class="muted">Live check confirmed <strong>952 MiB total RAM</strong> (Micro `x86_64`, 3 active `ffmpeg` streams, 173 GB free disk). Running Gemma 3 4B (~3.3 GB) there would OOM-kill your live streams — so <strong>Gemma 3 4B runs safely on your Mac M1 (`8 GB`)</strong> behind Bearer auth + HTTPS tunnel.</p>
+              <h3>Measured Oracle VM Capacity (<code>129.203.20.231</code>)</h3>
+              <p class="muted">Live check confirmed <strong>952 MiB total RAM</strong> (Micro <code>x86_64</code>, 3 active <code>ffmpeg</code> streams, 173 GB free disk). Running Gemma 3 4B (~3.3 GB) here would OOM-kill your live streams — so <strong>Gemma 3 4B runs on Google Colab / Cloud GPU</strong> (zero storage on your Mac!) or connect <strong>Gemini / Groq Free Tier</strong> directly above.</p>
             </div>
           </div>
 
