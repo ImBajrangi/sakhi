@@ -478,7 +478,16 @@ def run_goal(
                 or re.search(r"(list|show|disable|enable|pause|stop|resume|start|fire)\s+(?:trigger|trg_)", low)
             )
             if can_handle_direct:
-                direct_out = _run_offline_local(goal, steps, on_fire_trigger, on_change, language=language)
+                prev_ws = next((s.get("result") for s in reversed(steps) if s.get("tool") == "web_search" and (s.get("result") or {}).get("results")), None)
+                if prev_ws and _looks_like_news_query(goal):
+                    lines = ["## Live Internet Results", ""]
+                    for it in prev_ws["results"][:8]:
+                        pub = f" *({it['published']})*" if it.get("published") else ""
+                        snip = f"\n  {it['snippet']}" if it.get("snippet") else ""
+                        lines.append(f"- **[{it['title']}]({it['url']})**{pub}{snip}")
+                    direct_out = "\n".join(lines)
+                else:
+                    direct_out = _run_offline_local(goal, steps, on_fire_trigger, on_change, language=language)
                 note = (
                     "\n\n> **Colab GPU Brain Offline:** Temporary tunnel disconnected, so this ran directly on your 24/7 Oracle sandbox."
                     if language != "hinglish"
