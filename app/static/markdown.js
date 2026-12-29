@@ -53,11 +53,11 @@ export function highlightCode(rawCode, lang = '') {
   }
   // Strings
   out = out.replace(/(&quot;(?:\\.|(?!&quot;)[\s\S])*?&quot;|&#39;(?:\\.|(?!&#39;)[\s\S])*?&#39;|`[^`]*`)/g, (m) => stash(`<span class="syn-str">${m}</span>`));
-  // Numbers
-  out = out.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="syn-num">$1</span>');
-  // Keywords
+  // Keywords (stashed so numbers/later passes NEVER match inside HTML attributes like class="syn-kw"!)
   const kwRe = KW_MAP[key];
-  if (kwRe) out = out.replace(kwRe, '<span class="syn-kw">$1</span>');
+  if (kwRe) out = out.replace(kwRe, (m) => stash(`<span class="syn-kw">${m}</span>`));
+  // Numbers (stashed too — zero regex interference!)
+  out = out.replace(/\b(\d+(?:\.\d+)?)\b/g, (m) => stash(`<span class="syn-num">${m}</span>`));
   // Restore stashed tokens
   return out.replace(/\u0000S(\d+)\u0000/g, (_, i) => slots[Number(i)] || '');
 }
