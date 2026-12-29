@@ -57,6 +57,7 @@ const state = {
   status: {},
   apiBase: localStorage.getItem('aether_api_base') || '',
   token: localStorage.getItem('aether_access_token') || '',
+  language: localStorage.getItem('sakhi_lang') || 'auto',
   es: null,
   sending: false,
 };
@@ -153,11 +154,12 @@ function switchView(view) {
   document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${view}`));
   if (view === 'docs') loadFiles(state.cwd, 'docs').catch((e) => showToast(e.message, true));
+  if (view === 'vm') loadVmStatus().catch((e) => showToast(e.message, true));
   updateHeaderTitle();
 }
 
 function updateHeaderTitle() {
-  const labels = { tasks: 'Tasks & Triggers', docs: 'Docs & Files', memory: 'Memory Vault', settings: 'Settings & Audit' };
+  const labels = { tasks: 'Tasks & Triggers', docs: 'Docs & Files', vm: 'Virtual System', memory: 'Memory Vault', settings: 'Settings & Audit' };
   $('activeTitle').textContent = state.view === 'chat' ? state.activeThreadTitle : (labels[state.view] || 'Sakhi');
 }
 
@@ -433,7 +435,7 @@ async function sendChatMessage() {
     try {
       const res = await api('/api/chat', {
         method: 'POST',
-        body: JSON.stringify({ thread_id: state.activeThreadId, message: text }),
+        body: JSON.stringify({ thread_id: state.activeThreadId, message: text, language: state.language || 'auto' }),
       });
       state.activeThreadId = res.thread.id;
       state.activeThreadTitle = res.thread.title;
@@ -759,10 +761,17 @@ function applyState(d) {
   $('groqKeyState').textContent = state.status.groq_configured ? 'configured' : 'not set';
   $('groqKeyState').className = `badge-mini ${state.status.groq_configured ? 'badge-ok' : ''}`;
   if (state.status.provider) $('setProvider').value = state.status.provider;
+  if (state.status.language) {
+    $('setLanguage').value = state.status.language;
+    if (!localStorage.getItem('sakhi_lang')) { state.language = state.status.language; $('langSelect').value = state.language; }
+  }
   if (state.status.gemini_model) $('setGeminiModel').value = state.status.gemini_model;
   if (state.status.groq_model) $('setGroqModel').value = state.status.groq_model;
   if (state.status.openai_compat_base_url) $('setCompatUrl').value = state.status.openai_compat_base_url;
   if (state.status.openai_compat_model) $('setCompatModel').value = state.status.openai_compat_model;
+  if (state.status.vm_exec_url) $('setVmUrl').value = state.status.vm_exec_url;
+  $('vmKeyState').textContent = state.status.vm_exec_configured ? 'connected' : 'optional';
+  $('vmKeyState').className = `badge-mini ${state.status.vm_exec_configured ? 'badge-ok' : ''}`;
 
   renderTasks();
   renderTriggers();
@@ -1047,23 +1056,68 @@ $('settingsForm').onsubmit = (e) => {
       method: 'POST',
       body: JSON.stringify({
         llm_provider: $('setProvider').value,
+        default_language: $('setLanguage').value,
         openai_compat_base_url: $('setCompatUrl').value,
         openai_compat_model: $('setCompatModel').value,
         gemini_api_key: $('setGeminiKey').value,
         gemini_model: $('setGeminiModel').value,
         groq_api_key: $('setGroqKey').value,
         groq_model: $('setGroqModel').value,
+        vm_exec_url: $('setVmUrl').value,
+        vm_exec_token: $('setVmToken').value,
       }),
     });
     $('setGeminiKey').value = '';
     $('setGroqKey').value = '';
+    $('setVmToken').value = '';
+    state.language = $('setLanguage').value;
+    $('langSelect').value = state.language;
+    localStorage.setItem('sakhi_lang', state.language);
     showToast('Settings saved securely');
     await refreshState();
   }).catch((err) => showToast(err.message, true));
 };
 
+// Virtual System & Terminal
+async function loadVmStatus() {
+  const vm = await api('/api/vm/status');
+  $('vmRuntime').textContent = vm.cloud_vm_configured ? 'Oracle + Cloud VM' : 'Oracle Sandbox';
+  $('vmRam').textContent = vm.mem_avail_mb ? `${vm.mem_avail_mb} / ${vm.mem_total_mb} MiB` : '—';
+  $('vmDisk').textContent = `${vm.disk_free_gb} / ${vm.disk_total_gb} GB`;
+  $('vmBridge').textContent = vm.cloud_vm_configured ? 'Connected' : 'Not linked';
+  $('vmTargetWrap').hidden = !vm.cloud_vm_configured;
+  const binBadges = Object.entries(vm.binaries || {}).map(([k, ok]) => `<span class="badge-mini ${ok ? 'badge-ok' : ''}">${escHtml(k)}: ${ok ? 'yes' : 'no'}</span>`);
+  const srcBadges = (vm.internet_search || []).map((s) => `<span class="badge-mini badge-accent">${escHtml(s)}</span>`);
+  $('vmBinsRow').innerHTML = [...binBadges, ...srcBadges].join('');
+}
+
+$('btnRefreshVm').onclick = () => withBusy($('btnRefreshVm'), () => loadVmStatus()).catch((e) => showToast(e.message, true));
+document.querySelectorAll('[data-cmd]').forEach((b) => {
+  b.onclick = () => { $('termCmd').value = b.dataset.cmd; $('termCmd').focus(); };
+});
+$('termForm').onsubmit = (e) => {
+  e.preventDefault();
+  const cmd = $('termCmd').value.trim();
+  if (!cmd) return;
+  withBusy($('btnRunTerm'), async () => {
+    const useCloudVm = Boolean($('termUseCloudVm')?.checked);
+    const out = $('termOutput');
+    out.textContent += `\n$ ${cmd}\n`;
+    const res = await api('/api/terminal', { method: 'POST', body: JSON.stringify({ command: cmd, use_cloud_vm: useCloudVm }) });
+    const body = res.stdout || res.stderr || res.error || '(no output)';
+    out.textContent += `${body.trim()}\n[rc=${res.returncode ?? (res.ok ? 0 : 'err')} · ${res.runtime || 'sandbox'}${res.elapsed_sec !== undefined ? ` · ${res.elapsed_sec}s` : ''}]\n`;
+    out.scrollTop = out.scrollHeight;
+  }).catch((err) => showToast(err.message, true));
+};
+
 // Boot
 renderHomeCards();
+$('langSelect').value = state.language;
+$('langSelect').onchange = () => {
+  state.language = $('langSelect').value;
+  localStorage.setItem('sakhi_lang', state.language);
+  showToast(`Language: ${state.language}`);
+};
 if ($('btnMobileSettings')) $('btnMobileSettings').onclick = () => switchView('settings');
 if ($('btnMobileTheme')) $('btnMobileTheme').onclick = () => $('themeToggle').click();
 if (isRemoteHost && (!state.apiBase || !state.token)) {

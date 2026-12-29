@@ -1,4 +1,4 @@
-"""Multi-provider autonomous Brain loop with reliable native + JSON tool-calling for Gemma 3 4B."""
+"""Multi-provider autonomous Brain loop with EN/HI/Hinglish lock, zero CJK, real web search grounding & reliable JSON tool-calling."""
 from __future__ import annotations
 
 import json
@@ -11,32 +11,60 @@ import httpx
 from . import db
 from .sandbox_tools import TOOL_SPECS, WORKSPACE_ROOT, execute_tool
 
-SYSTEM_PROMPT = (
-    "You are Sakhi, an autonomous personal AI assistant and operations agent living inside an isolated workspace sandbox. "
-    "You have a real Body (shell commands, file ops, read-only public HTTP fetch, persistent memory) "
-    "and full control over your own Trigger Engine (create_trigger, enable_trigger, disable_trigger, "
-    "fire_trigger, list_triggers, delete_trigger). "
-    "Work directly and efficiently without asking unnecessary permission inside the sandbox. "
-    "Format final answers in crisp, readable Markdown: use clear headings, bullet lists, compact tables, "
-    "and properly fenced code blocks with language identifiers (e.g. ```python, ```bash, ```json). "
-    "Verify actions with tools and save useful facts to memory."
+LANG_DIRECTIVES = {
+    "en": "LANGUAGE: Reply strictly in clear, natural English.",
+    "hi": "LANGUAGE: केवल शुद्ध, स्वाभाविक हिंदी (देवनागरी लिपि) में उत्तर दें। Technical code identifiers English में रह सकते हैं।",
+    "hinglish": "LANGUAGE: Reply strictly in natural Hinglish (Roman script Hindi mixed with English technical terms — crisp, friendly, practical).",
+    "auto": (
+        "LANGUAGE: Match the user's language strictly among ONLY these three: "
+        "English, Hindi (Devanagari), or Hinglish (Roman Hindi+English). "
+        "If the user writes Hinglish, reply in Hinglish. If Hindi script, reply in Hindi. Otherwise English."
+    ),
+}
+
+BASE_SYSTEM_PROMPT = (
+    "You are Sakhi, a sharp, highly capable autonomous AI engineer and personal assistant with your own Linux virtual sandbox, "
+    "full internet search (`web_search`), clean webpage reader (`web_read`), file/code tools (`write_file`, `replace_in_file`, `search_files`, `read_file`), "
+    "Python/Bash execution (`python_exec`, `shell_exec`), persistent memory (`remember`/`recall`), personal Tasks (`create_task`/`list_tasks`/`complete_task`), "
+    "and self-managed Triggers (`create_trigger`, `enable_trigger`, `disable_trigger`, `fire_trigger`, `list_triggers`, `delete_trigger`).\n\n"
+    "HARD RULES:\n"
+    "1. NEVER output Chinese, Japanese, or Korean (CJK) characters under any circumstance. Use ONLY English, Hindi (Devanagari), or Hinglish.\n"
+    "2. Do NOT call `list_dir` unless the user explicitly asks about workspace files or folders! For general questions (3D modeling, coding, ideas, explanations, plans), answer directly with complete, practical Markdown and working code.\n"
+    "3. For ANY request about latest news, today's updates, current facts, internet search, repos, or papers, ALWAYS call `web_search` FIRST "
+    "(e.g. scope='tech_news' for breaking tech/AI news, scope='news' for news, scope='web' for general search, scope='github' for repos, scope='arxiv' for papers, scope='wiki' for encyclopedic info). "
+    "NEVER invent or hallucinate headlines, dates, or links — cite ONLY real items returned by `web_search` or `web_read`.\n"
+    "4. Always verify coding or file tasks using tools when modifying files or running code.\n"
+    "5. Format every final answer in crisp Markdown: headings, concise bullets, tables where helpful, clickable `[Source](url)` links, and fenced code blocks with language tags (```python, ```bash, ```js)."
 )
 
-JSON_TOOLS_SYSTEM_PROMPT = (
-    SYSTEM_PROMPT
-    + "\n\nTOOL CALL PROTOCOL (strictly follow!):\n"
-    + "To call a tool, respond with ONLY a single raw JSON object (no markdown fences, no extra prose):\n"
-    + '{"tool": "<tool_name>", "args": {<arguments>}}\n'
-    + "Available tools:\n"
-    + json.dumps([{"name": t["name"], "description": t["description"], "params": list(t["parameters"].get("properties", {}).keys())} for t in TOOL_SPECS], ensure_ascii=False)
-    + "\nWhen you have finished using tools and have the final answer for the user, respond in plain concise English (NOT a JSON tool object)."
-)
+
+def _system_prompt(language: str = "auto") -> str:
+    lang_key = (language or os.environ.get("DEFAULT_LANGUAGE") or "auto").lower().strip()
+    directive = LANG_DIRECTIVES.get(lang_key, LANG_DIRECTIVES["auto"])
+    return f"{BASE_SYSTEM_PROMPT}\n6. {directive}"
+
+
+def _json_tools_prompt(language: str = "auto") -> str:
+    compact_tools = [
+        {"name": t["name"], "when": t["description"][:140], "params": list(t["parameters"].get("properties", {}).keys())}
+        for t in TOOL_SPECS
+    ]
+    return (
+        _system_prompt(language)
+        + "\n\nTOOL CALL PROTOCOL:\n"
+        + "- If you need live internet data, files, code execution, memory, tasks, or triggers, respond with ONLY ONE raw JSON object:\n"
+        + '{"tool": "<tool_name>", "args": {<arguments>}}\n'
+        + "- If NO tool is needed (e.g. explaining how to make a 3D model, brainstorming, writing code directly), respond directly in rich Markdown right away — do NOT call `list_dir`!\n"
+        + "- Available tools:\n"
+        + json.dumps(compact_tools, ensure_ascii=False)
+    )
 
 
 def get_provider_status() -> Dict[str, Any]:
     provider = (os.environ.get("LLM_PROVIDER") or "openai_compat").lower()
     return {
         "provider": provider,
+        "language": (os.environ.get("DEFAULT_LANGUAGE") or "auto").lower(),
         "gemini_configured": bool(os.environ.get("GEMINI_API_KEY")),
         "gemini_model": os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
         "groq_configured": bool(os.environ.get("GROQ_API_KEY")),
@@ -44,6 +72,8 @@ def get_provider_status() -> Dict[str, Any]:
         "openai_compat_configured": bool(os.environ.get("OPENAI_COMPAT_BASE_URL")),
         "openai_compat_base_url": os.environ.get("OPENAI_COMPAT_BASE_URL", ""),
         "openai_compat_model": os.environ.get("OPENAI_COMPAT_MODEL", "gemma3:4b"),
+        "vm_exec_configured": bool(os.environ.get("VM_EXEC_URL")),
+        "vm_exec_url": os.environ.get("VM_EXEC_URL", ""),
         "workspace_root": str(WORKSPACE_ROOT),
         "auth_enabled": bool(os.environ.get("AGENT_ACCESS_TOKEN")),
         "max_steps": int(os.environ.get("MAX_STEPS_PER_RUN", "10")),
@@ -70,8 +100,11 @@ def _active_brain_mode() -> str:
     return "offline"
 
 
+def _contains_cjk(text: str) -> bool:
+    return bool(re.search(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]", text or ""))
+
+
 def _extract_json_tool_call(text: str) -> Optional[Dict[str, Any]]:
-    """Parse strict JSON tool call emitted by Gemma / local open-weight models (handles optional code fences)."""
     raw = (text or "").strip()
     if not raw:
         return None
@@ -106,6 +139,11 @@ def _trim_history(history: Optional[List[Dict[str, Any]]], max_msgs: int = 8) ->
     return out
 
 
+def _looks_like_news_query(goal: str) -> bool:
+    low = (goal or "").lower()
+    return any(k in low for k in ("latest news", "breaking news", "tech news", "news from internet", "today's news", "aaj ki news", "taza khabar", "taaza khabar"))
+
+
 def _run_gemini(
     goal: str,
     steps_out: List[Dict[str, Any]],
@@ -113,6 +151,7 @@ def _run_gemini(
     fire_cb,
     change_cb,
     history: Optional[List[Dict[str, Any]]] = None,
+    language: str = "auto",
 ) -> str:
     api_key = os.environ["GEMINI_API_KEY"]
     model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
@@ -128,10 +167,10 @@ def _run_gemini(
                 url,
                 headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
                 json={
-                    "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                    "system_instruction": {"parts": [{"text": _system_prompt(language)}]},
                     "contents": contents,
                     "tools": [{"function_declarations": TOOL_SPECS}],
-                    "generationConfig": {"temperature": 0.2},
+                    "generationConfig": {"temperature": 0.25},
                 },
             )
             r.raise_for_status()
@@ -169,6 +208,7 @@ def _run_openai_compat(
     fire_cb,
     change_cb,
     history: Optional[List[Dict[str, Any]]] = None,
+    language: str = "auto",
 ) -> str:
     url = base_url.rstrip("/") + "/chat/completions"
     headers = {"Content-Type": "application/json"}
@@ -176,27 +216,42 @@ def _run_openai_compat(
         headers["Authorization"] = f"Bearer {api_key}"
 
     prior = _trim_history(history)
+    use_json_mode = "gemma" in model.lower() or "127.0.0.1" in base_url or "localhost" in base_url or "trycloudflare.com" in base_url
 
-    # Gemma 3 / local Ollama models execute tool calls most reliably via structured JSON protocol!
-    use_json_mode = "gemma" in model.lower() or "127.0.0.1" in base_url or "localhost" in base_url
     if use_json_mode:
+        # Pre-ground obvious live news queries so even smaller 4B models get REAL verified headlines instead of raw HTML/hallucinations!
+        prefetched_note = ""
+        if _looks_like_news_query(goal):
+            scope = "tech_news" if any(w in goal.lower() for w in ("tech", "ai", "software", "chip", "startup")) else "news"
+            wlang = "hi" if language == "hi" else "en"
+            res = execute_tool("web_search", {"query": goal[:80], "scope": scope, "lang": wlang}, actor=actor, on_fire_trigger=fire_cb, on_change=change_cb)
+            steps_out.append({"tool": "web_search", "args": {"query": goal[:80], "scope": scope, "lang": wlang}, "result": res})
+            prefetched_note = (
+                "\n\nVERIFIED LIVE WEB SEARCH RESULTS (cite ONLY these real stories & URLs, do NOT invent any headline):\n"
+                + json.dumps(res.get("results", [])[:8], ensure_ascii=False)[:6500]
+            )
+
         messages: List[Dict[str, Any]] = [
-            {"role": "system", "content": JSON_TOOLS_SYSTEM_PROMPT},
+            {"role": "system", "content": _json_tools_prompt(language)},
             *prior,
-            {"role": "user", "content": goal},
+            {"role": "user", "content": goal + prefetched_note},
         ]
         with httpx.Client(timeout=120.0) as client:
             for _ in range(max_steps):
                 r = client.post(
                     url,
                     headers=headers,
-                    json={"model": model, "messages": messages, "temperature": 0.1, "stream": False},
+                    json={"model": model, "messages": messages, "temperature": 0.2, "stream": False},
                 )
                 r.raise_for_status()
                 msg = r.json()["choices"][0]["message"]
                 text = (msg.get("content") or "").strip()
                 tc = _extract_json_tool_call(text)
                 if not tc:
+                    if _contains_cjk(text):
+                        messages.append({"role": "assistant", "content": text})
+                        messages.append({"role": "user", "content": "Rewrite your answer strictly in English, Hindi (Devanagari), or Hinglish — ZERO Chinese/CJK characters."})
+                        continue
                     return text or "Completed."
                 name, args = tc["tool"], tc["args"]
                 res = execute_tool(name, args, actor=actor, on_fire_trigger=fire_cb, on_change=change_cb)
@@ -205,16 +260,16 @@ def _run_openai_compat(
                 messages.append({
                     "role": "user",
                     "content": (
-                        f"TOOL RESULT for {name}: {json.dumps(res, ensure_ascii=False)[:4000]}\n"
-                        "If another tool step is needed, output ONLY the next JSON tool object; "
-                        "otherwise give the concise final plain-text answer summarizing what you did and verified."
+                        f"TOOL RESULT for {name}: {json.dumps(res, ensure_ascii=False)[:7500]}\n"
+                        "If another tool step is genuinely needed (e.g. reading an article URL or writing a file), output ONLY the next JSON tool object; "
+                        "otherwise give a thorough, well-formatted Markdown answer citing ONLY real facts and URLs from the tool result. ZERO Chinese/CJK characters."
                     ),
                 })
         return f"Reached step cap ({max_steps}). Review executed actions in trace."
 
     # Native OpenAI function calling (Groq Llama 3.3 70B etc.)
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": _system_prompt(language)},
         *prior,
         {"role": "user", "content": goal},
     ]
@@ -224,14 +279,18 @@ def _run_openai_compat(
             r = client.post(
                 url,
                 headers=headers,
-                json={"model": model, "messages": messages, "tools": openai_tools, "tool_choice": "auto", "temperature": 0.2},
+                json={"model": model, "messages": messages, "tools": openai_tools, "tool_choice": "auto", "temperature": 0.25},
             )
             r.raise_for_status()
             msg = r.json()["choices"][0]["message"]
             messages.append(msg)
             tcs = msg.get("tool_calls") or []
             if not tcs:
-                return (msg.get("content") or "").strip() or "Completed."
+                out = (msg.get("content") or "").strip() or "Completed."
+                if _contains_cjk(out):
+                    messages.append({"role": "user", "content": "Rewrite strictly in English, Hindi (Devanagari), or Hinglish — zero Chinese/CJK characters."})
+                    continue
+                return out
             for tc in tcs:
                 fn = tc["function"]
                 name = fn["name"]
@@ -241,11 +300,11 @@ def _run_openai_compat(
                     args = {}
                 res = execute_tool(name, args, actor=actor, on_fire_trigger=fire_cb, on_change=change_cb)
                 steps_out.append({"tool": name, "args": args, "result": res})
-                messages.append({"role": "tool", "tool_call_id": tc["id"], "content": json.dumps(res, ensure_ascii=False)[:6000]})
+                messages.append({"role": "tool", "tool_call_id": tc["id"], "content": json.dumps(res, ensure_ascii=False)[:8000]})
     return f"Reached step cap ({max_steps}). Review executed actions in trace."
 
 
-def _run_offline_local(goal: str, steps_out: List[Dict[str, Any]], fire_cb, change_cb) -> str:
+def _run_offline_local(goal: str, steps_out: List[Dict[str, Any]], fire_cb, change_cb, language: str = "auto") -> str:
     low = goal.lower().strip()
 
     def call(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -253,52 +312,74 @@ def _run_offline_local(goal: str, steps_out: List[Dict[str, Any]], fire_cb, chan
         steps_out.append({"tool": name, "args": args, "result": res})
         return res
 
+    m_search = re.match(r"^(?:search|web)\s*:\s*(.+)", goal, re.IGNORECASE)
+    if m_search or _looks_like_news_query(goal):
+        q = m_search.group(1).strip() if m_search else goal
+        sc = "tech_news" if "tech" in low else ("news" if "news" in low else "web")
+        r = call("web_search", {"query": q, "scope": sc, "lang": "hi" if language == "hi" else "en"})
+        rows = r.get("results") or []
+        if not rows:
+            return "Koi live search result nahi mila. Retry with different keywords." if language == "hinglish" else "No live search results returned."
+        lines = ["## Live Internet Results", ""]
+        for it in rows[:8]:
+            pub = f" *({it['published']})*" if it.get("published") else ""
+            snip = f"\n  {it['snippet']}" if it.get("snippet") else ""
+            lines.append(f"- **[{it['title']}]({it['url']})**{pub}{snip}")
+        return "\n".join(lines)
+
+    m_read = re.match(r"^(?:read|open)\s*:\s*(https?://\S+)", goal, re.IGNORECASE)
+    if m_read:
+        r = call("web_read", {"url": m_read.group(1)})
+        return f"## {r.get('title') or r.get('url')}\n\n{r.get('text', '')[:3000]}" if r.get("ok") else f"Failed: {r.get('error')}"
+
+    m_py = re.match(r"^(?:py|python)\s*:\s*(.+)", goal, re.IGNORECASE | re.DOTALL)
+    if m_py:
+        r = call("python_exec", {"code": m_py.group(1).strip()})
+        return f"```text\n{(r.get('stdout') or r.get('stderr') or r.get('error') or '').strip()}\n```"
+
     m_disable = re.search(r"(disable|pause|stop)\s+(?:trigger\s+)?(trg_[a-f0-9]+)", low)
     if m_disable:
         r = call("disable_trigger", {"trigger_id": m_disable.group(2)})
-        return f"Disabled trigger {m_disable.group(2)}." if r.get("ok") else f"Failed: {r.get('error')}"
+        return f"Disabled trigger `{m_disable.group(2)}`." if r.get("ok") else f"Failed: {r.get('error')}"
 
     m_enable = re.search(r"(enable|resume|start)\s+(?:trigger\s+)?(trg_[a-f0-9]+)", low)
     if m_enable:
         r = call("enable_trigger", {"trigger_id": m_enable.group(2)})
-        return f"Enabled trigger {m_enable.group(2)}." if r.get("ok") else f"Failed: {r.get('error')}"
+        return f"Enabled trigger `{m_enable.group(2)}`." if r.get("ok") else f"Failed: {r.get('error')}"
 
     m_fire = re.search(r"(fire|run)\s+(?:trigger\s+)?(trg_[a-f0-9]+)", low)
     if m_fire:
         r = call("fire_trigger", {"trigger_id": m_fire.group(2)})
-        return f"Fired trigger {m_fire.group(2)} -> {r.get('status', r.get('error'))}"
+        return f"Fired trigger `{m_fire.group(2)}` → `{r.get('status', r.get('error'))}`"
 
     if "list triggers" in low or "show triggers" in low:
         r = call("list_triggers", {})
-        return f"Found {len(r.get('triggers', []))} trigger(s) in database."
+        return f"Found **{len(r.get('triggers', []))}** trigger(s) in database."
 
-    m_daily = re.search(r"(?:every day|daily)\s+(?:at\s+)?(\d{1,2}:\d{2})\s+(.*)", goal, re.IGNORECASE)
-    if m_daily:
-        hhmm, task = m_daily.group(1), m_daily.group(2).strip()
-        r = call("create_trigger", {"name": task[:42] or "Daily Task", "trigger_type": "daily", "spec": hhmm, "goal_prompt": task, "enabled": True})
-        return f"Created daily trigger ({hhmm}): {r['trigger']['id']}" if r.get("ok") else f"Error: {r.get('error')}"
+    m_task = re.match(r"^task\s*:\s*(.+)", goal, re.IGNORECASE)
+    if m_task:
+        r = call("create_task", {"title": m_task.group(1).strip()})
+        return f"Added task: **{r['task']['title']}**" if r.get("ok") else f"Error: {r.get('error')}"
 
     m_write = re.search(r"(?:write|create|save)\s+file\s+([^\s:]+)(?:\s+with(?:\s+content)?\s*:?|\s*:)\s*(.+)", goal, re.IGNORECASE | re.DOTALL)
     if m_write:
         r = call("write_file", {"path": m_write.group(1), "content": m_write.group(2).strip()})
-        return f"Wrote {r.get('path')} ({r.get('bytes')} bytes)." if r.get("ok") else f"Error: {r.get('error')}"
+        return f"Wrote `{r.get('path')}` ({r.get('bytes')} bytes)." if r.get("ok") else f"Error: {r.get('error')}"
 
     m_sh = re.match(r"^(?:run|exec|shell)\s*:\s*(.+)", goal, re.IGNORECASE | re.DOTALL)
     if m_sh:
         r = call("shell_exec", {"command": m_sh.group(1).strip()})
         if not r.get("ok"):
-            return f"Blocked/Failed: {(r.get('error') or r.get('stderr') or '').strip()}"
-        return f"Shell rc={r.get('returncode')}:\n{(r.get('stdout') or '').strip()}"
+            return f"Blocked/Failed: `{(r.get('error') or r.get('stderr') or '').strip()}`"
+        return f"Shell rc=`{r.get('returncode')}`:\n```text\n{(r.get('stdout') or '').strip()}\n```"
 
     m_rem = re.match(r"^remember\s+([^=:]+)[=:]\s*(.+)", goal, re.IGNORECASE)
     if m_rem:
         r = call("remember", {"key": m_rem.group(1).strip(), "value": m_rem.group(2).strip()})
-        return f"Saved memory '{r['memory']['key']}'." if r.get("ok") else f"Error: {r.get('error')}"
+        return f"Saved memory `{r['memory']['key']}`." if r.get("ok") else f"Error: {r.get('error')}"
 
     call("list_dir", {"path": "."})
-    call("shell_exec", {"command": "date -u '+%Y-%m-%d %H:%M:%S UTC' && ls -1 | wc -l | xargs echo 'workspace_items='"})
-    call("write_file", {"path": "logs/last_heartbeat.txt", "content": f"Goal received (offline mode): {goal}\n"})
-    return "Executed in Offline Sandbox Mode."
+    return "Executed in **Offline Sandbox Mode** (use `search: ...`, `read: https://...`, `py: ...`, `run: ...`, `task: ...`, or connect Gemini/Groq/Colab Brain in Settings)."
 
 
 def run_goal(
@@ -309,6 +390,7 @@ def run_goal(
     on_fire_trigger: Optional[Callable[[str], Dict[str, Any]]] = None,
     on_change: Optional[Callable[[], None]] = None,
     history: Optional[List[Dict[str, Any]]] = None,
+    language: str = "auto",
 ) -> Dict[str, Any]:
     max_daily = int(os.environ.get("MAX_DAILY_RUNS", "60"))
     if db.count_runs_last_24h() >= max_daily:
@@ -322,7 +404,7 @@ def run_goal(
 
     try:
         if mode == "gemini":
-            summary = _run_gemini(goal, steps, max_steps, on_fire_trigger, on_change, history=history)
+            summary = _run_gemini(goal, steps, max_steps, on_fire_trigger, on_change, history=history, language=language)
         elif mode == "groq":
             summary = _run_openai_compat(
                 "https://api.groq.com/openai/v1",
@@ -335,6 +417,7 @@ def run_goal(
                 on_fire_trigger,
                 on_change,
                 history=history,
+                language=language,
             )
         elif mode == "openai_compat":
             model_name = os.environ.get("OPENAI_COMPAT_MODEL", "gemma3:4b")
@@ -349,9 +432,10 @@ def run_goal(
                 on_fire_trigger,
                 on_change,
                 history=history,
+                language=language,
             )
         else:
-            summary = _run_offline_local(goal, steps, on_fire_trigger, on_change)
+            summary = _run_offline_local(goal, steps, on_fire_trigger, on_change, language=language)
         any_blocked = mode == "offline" and any(not bool((s.get("result") or {}).get("ok", True)) for s in steps)
         run_status = "blocked" if any_blocked else "ok"
         finished = db.finish_run(run["id"], run_status, summary, steps)

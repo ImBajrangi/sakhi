@@ -84,9 +84,14 @@
           <span class="rail-label">Docs</span>
         </button>
 
+        <button class="rail-btn" data-view="vm" type="button" title="Virtual System Terminal" aria-label="Virtual System Terminal">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>
+          <span class="rail-label">VM</span>
+        </button>
+
         <button class="rail-btn" data-view="memory" type="button" title="Memory Vault" aria-label="Memory Vault">
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 4v10l-7 4-7-4V7z"/><path d="M12 12l7-4M12 12v9M12 12L5 8"/></svg>
-          <span class="rail-label">Memory</span>
+          <span class="rail-label">Mem</span>
         </button>
       </nav>
 
@@ -179,6 +184,12 @@
                     <span class="mini-dot"></span>
                     <span id="composerModelText">Gemma 3 4B</span>
                   </button>
+                  <select id="langSelect" class="mini-select" aria-label="Reply language" title="Language (English / Hindi / Hinglish only)">
+                    <option value="auto">Auto (EN/HI/Hinglish)</option>
+                    <option value="en">English</option>
+                    <option value="hi">हिंदी</option>
+                    <option value="hinglish">Hinglish</option>
+                  </select>
                   <button type="button" class="mini-pill" id="btnQuickTasks" title="Open Tasks">
                     <span>Tasks</span>
                   </button>
@@ -320,6 +331,56 @@
           </div>
         </section>
 
+        <!-- VIEW 3B: VIRTUAL SYSTEM / TERMINAL -->
+        <section class="view" id="view-vm">
+          <div class="view-scroll">
+            <div class="page-head">
+              <div>
+                <h2>Virtual System &amp; Terminal</h2>
+                <p class="muted">Sakhi's isolated Linux runtime with full public internet, Python 3, Git, Curl &amp; FFmpeg.</p>
+              </div>
+              <button id="btnRefreshVm" class="btn btn-ghost btn-sm" type="button">
+                <span class="btn-label">Refresh Stats</span>
+              </button>
+            </div>
+
+            <div class="vm-stats-grid" id="vmStatsGrid">
+              <div class="card"><div class="muted">Runtime</div><strong id="vmRuntime">Oracle Sandbox</strong></div>
+              <div class="card"><div class="muted">Free RAM</div><strong id="vmRam">—</strong></div>
+              <div class="card"><div class="muted">Free Disk</div><strong id="vmDisk">—</strong></div>
+              <div class="card"><div class="muted">Cloud VM Bridge</div><strong id="vmBridge">Optional</strong></div>
+            </div>
+
+            <div class="card">
+              <div class="split-head mb-sm">
+                <h3>Installed Tools &amp; Live Search Sources</h3>
+                <span class="muted">Real outbound access verified</span>
+              </div>
+              <div id="vmBinsRow" class="btn-group"></div>
+            </div>
+
+            <div class="card term-card">
+              <div class="split-head mb-sm">
+                <h3>Interactive Shell</h3>
+                <div class="btn-group">
+                  <button class="chip" type="button" data-cmd="uname -a && python3 --version && git --version && ls -la">System Info</button>
+                  <button class="chip" type="button" data-cmd="python3 -c 'import math; print(\"pi=\", round(math.pi, 6))'">Python Test</button>
+                  <button class="chip" type="button" data-cmd="curl -sI https://news.google.com/rss | head -n 4">Test Internet</button>
+                  <label class="check-row muted" id="vmTargetWrap" hidden><input type="checkbox" id="termUseCloudVm" /> Cloud VM</label>
+                </div>
+              </div>
+              <div id="termOutput" class="term-output">Ready. Enter any bash / python3 / git / curl command below.</div>
+              <form id="termForm" class="term-input-row">
+                <span class="term-prompt">$</span>
+                <input id="termCmd" type="text" placeholder="python3 --version && ls -la" autocomplete="off" required />
+                <button id="btnRunTerm" class="btn btn-primary btn-sm" type="submit">
+                  <span class="btn-label">Run</span>
+                </button>
+              </form>
+            </div>
+          </div>
+        </section>
+
         <!-- VIEW 4: MEMORY VAULT -->
         <section class="view" id="view-memory">
           <div class="view-scroll">
@@ -374,9 +435,18 @@
                   <div class="field span-all">
                     <label for="setProvider">Active Provider</label>
                     <select id="setProvider">
-                      <option value="openai_compat">Cloud Gemma 3 4B / Ollama (OpenAI-Compat)</option>
-                      <option value="gemini">Gemini API (Free Tier)</option>
-                      <option value="groq">Groq API (Free Tier)</option>
+                      <option value="openai_compat">Colab Gemma 3 / Ollama (OpenAI-Compat)</option>
+                      <option value="gemini">Gemini 2.5 Flash (Free Tier — Recommended)</option>
+                      <option value="groq">Groq Llama 3.3 70B (Free Tier — Fast)</option>
+                    </select>
+                  </div>
+                  <div class="field span-all">
+                    <label for="setLanguage">Default Language (English / Hindi / Hinglish only)</label>
+                    <select id="setLanguage">
+                      <option value="auto">Auto (match user: EN / HI / Hinglish)</option>
+                      <option value="en">English</option>
+                      <option value="hi">हिंदी (Hindi Devanagari)</option>
+                      <option value="hinglish">Hinglish (Roman Hindi + English)</option>
                     </select>
                   </div>
                   <div class="field span-all">
@@ -384,8 +454,16 @@
                     <input id="setCompatUrl" type="text" placeholder="https://your-colab-tunnel.trycloudflare.com/v1" />
                   </div>
                   <div class="field span-all">
-                    <label for="setCompatModel">Model Name</label>
-                    <input id="setCompatModel" type="text" placeholder="gemma3:4b" />
+                    <label for="setCompatModel">Model Name (tip: use <code>gemma3:12b</code> on Colab T4)</label>
+                    <input id="setCompatModel" type="text" placeholder="gemma3:12b" />
+                  </div>
+                  <div class="field span-all">
+                    <label for="setVmUrl">Optional Heavy Cloud VM URL (Colab / Docker executor)</label>
+                    <input id="setVmUrl" type="text" placeholder="https://your-cloud-vm.trycloudflare.com" />
+                  </div>
+                  <div class="field span-all">
+                    <label for="setVmToken">Cloud VM Token <span class="badge-mini" id="vmKeyState">optional</span></label>
+                    <input id="setVmToken" type="password" autocomplete="off" placeholder="Leave blank to keep existing token" />
                   </div>
                   <div class="field span-all">
                     <label for="setGeminiKey">Gemini API Key <span class="badge-mini" id="geminiKeyState">not set</span></label>

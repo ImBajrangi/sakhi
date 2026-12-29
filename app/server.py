@@ -22,9 +22,12 @@ from .scheduler import TriggerEngine
 from .sandbox_tools import (
     compute_next_run,
     delete_file,
+    get_vm_status,
     list_dir,
     read_file,
     resolve_safe_path,
+    shell_exec,
+    web_search,
     write_file,
 )
 
@@ -120,6 +123,18 @@ class ThreadPatchPayload(BaseModel):
 class ChatPayload(BaseModel):
     thread_id: Optional[str] = None
     message: str = Field(min_length=1, max_length=4000)
+    language: str = Field(default="auto", pattern="^(auto|en|hi|hinglish)$")
+
+
+class TerminalPayload(BaseModel):
+    command: str = Field(min_length=1, max_length=2000)
+    use_cloud_vm: bool = False
+
+
+class SearchPayload(BaseModel):
+    query: str = Field(min_length=1, max_length=300)
+    scope: str = Field(default="web", pattern="^(web|news|tech_news|github|arxiv|hn|wiki)$")
+    lang: str = Field(default="en", pattern="^(en|hi)$")
 
 
 class TaskCreatePayload(BaseModel):
@@ -160,6 +175,7 @@ class FileWritePayload(BaseModel):
 
 class SettingsPayload(BaseModel):
     llm_provider: Optional[str] = None
+    default_language: Optional[str] = None
     gemini_api_key: Optional[str] = None
     gemini_model: Optional[str] = None
     groq_api_key: Optional[str] = None
@@ -167,6 +183,8 @@ class SettingsPayload(BaseModel):
     openai_compat_base_url: Optional[str] = None
     openai_compat_api_key: Optional[str] = None
     openai_compat_model: Optional[str] = None
+    vm_exec_url: Optional[str] = None
+    vm_exec_token: Optional[str] = None
 
 
 @app.get("/api/health")
@@ -249,6 +267,7 @@ async def api_chat(payload: ChatPayload):
         goal=text,
         source="chat",
         history=prior,
+        language=payload.language,
         on_fire_trigger=lambda tid: engine.fire_trigger_sync(tid, source="chain:chat"),
         on_change=engine.notify_change,
     )
@@ -486,14 +505,32 @@ async def api_delete_memory(key: str):
     return {"ok": db.delete_memory(key)}
 
 
+@app.get("/api/vm/status", dependencies=[Depends(require_auth)])
+async def api_vm_status():
+    return get_vm_status()
+
+
+@app.post("/api/terminal", dependencies=[Depends(require_auth)])
+async def api_terminal(payload: TerminalPayload):
+    res = await asyncio.to_thread(shell_exec, payload.command, payload.use_cloud_vm)
+    db.log_audit("terminal", "exec", f"cmd={payload.command[:200]} vm={payload.use_cloud_vm} ok={res.get('ok')}", ok=bool(res.get("ok")))
+    return res
+
+
+@app.post("/api/search", dependencies=[Depends(require_auth)])
+async def api_search(payload: SearchPayload):
+    return await asyncio.to_thread(web_search, payload.query, payload.scope, payload.lang)
+
+
 @app.post("/api/settings", dependencies=[Depends(require_auth)])
 async def api_save_settings(payload: SettingsPayload):
-    """Persist user-configured LLM provider settings inside writable data/runtime.env (chmod 600)."""
+    """Persist user-configured LLM provider & Cloud VM settings inside writable data/runtime.env (chmod 600)."""
     RUNTIME_ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
     if not RUNTIME_ENV_FILE.exists():
         RUNTIME_ENV_FILE.touch(mode=0o600)
     mapping = {
         "LLM_PROVIDER": payload.llm_provider,
+        "DEFAULT_LANGUAGE": payload.default_language,
         "GEMINI_API_KEY": payload.gemini_api_key,
         "GEMINI_MODEL": payload.gemini_model,
         "GROQ_API_KEY": payload.groq_api_key,
@@ -501,6 +538,8 @@ async def api_save_settings(payload: SettingsPayload):
         "OPENAI_COMPAT_BASE_URL": payload.openai_compat_base_url,
         "OPENAI_COMPAT_API_KEY": payload.openai_compat_api_key,
         "OPENAI_COMPAT_MODEL": payload.openai_compat_model,
+        "VM_EXEC_URL": payload.vm_exec_url,
+        "VM_EXEC_TOKEN": payload.vm_exec_token,
     }
     updated = []
     for k, v in mapping.items():
