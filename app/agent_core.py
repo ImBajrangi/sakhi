@@ -443,6 +443,87 @@ def run_goal(
         finished["mode"] = mode
         db.log_audit(source, "run_finished", f"{run['id']} [{mode}] steps={len(steps)} status={run_status}", ok=(not any_blocked))
         return {"ok": not any_blocked, "run": finished}
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.TimeoutException) as exc:
+        if mode == "openai_compat":
+            # Automatic failover if a cloud LLM key is configured
+            fallback_note = f"\n\n> *Colab tunnel unreachable — switched automatically to backup Brain.*"
+            try:
+                if os.environ.get("GEMINI_API_KEY"):
+                    summary = _run_gemini(goal, steps, max_steps, on_fire_trigger, on_change, history=history, language=language) + fallback_note
+                    finished = db.finish_run(run["id"], "ok", summary, steps)
+                    finished["steps"] = steps
+                    finished["mode"] = "gemini:fallback"
+                    db.log_audit(source, "run_fallback", f"{run['id']} openai_compat->gemini", ok=True)
+                    return {"ok": True, "run": finished}
+                if os.environ.get("GROQ_API_KEY"):
+                    summary = _run_openai_compat(
+                        "https://api.groq.com/openai/v1",
+                        os.environ["GROQ_API_KEY"],
+                        os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
+                        "brain:groq",
+                        goal, steps, max_steps, on_fire_trigger, on_change, history=history, language=language,
+                    ) + fallback_note
+                    finished = db.finish_run(run["id"], "ok", summary, steps)
+                    finished["steps"] = steps
+                    finished["mode"] = "groq:fallback"
+                    db.log_audit(source, "run_fallback", f"{run['id']} openai_compat->groq", ok=True)
+                    return {"ok": True, "run": finished}
+            except Exception:
+                pass
+            # Run obvious direct commands (web_search, news, read, py, run, task, triggers) without the dead GPU tunnel!
+            low = goal.lower().strip()
+            can_handle_direct = bool(
+                re.match(r"^(?:search|web|read|open|py|python|run|exec|shell|task|remember)\s*[:=]", goal, re.IGNORECASE)
+                or _looks_like_news_query(goal)
+                or re.search(r"(list|show|disable|enable|pause|stop|resume|start|fire)\s+(?:trigger|trg_)", low)
+            )
+            if can_handle_direct:
+                direct_out = _run_offline_local(goal, steps, on_fire_trigger, on_change, language=language)
+                note = (
+                    "\n\n> **Colab GPU Brain Offline:** Temporary tunnel disconnected, so this ran directly on your 24/7 Oracle sandbox."
+                    if language != "hinglish"
+                    else "\n\n> **Colab GPU Brain Offline:** Temporary tunnel disconnect ho gaya, isliye yeh seedha 24/7 Oracle sandbox pe run hua."
+                )
+                finished = db.finish_run(run["id"], "ok", direct_out + note, steps)
+                finished["steps"] = steps
+                finished["mode"] = "offline:direct"
+                db.log_audit(source, "run_fallback", f"{run['id']} openai_compat->offline_direct", ok=True)
+                return {"ok": True, "run": finished}
+            if language == "hi":
+                summary = (
+                    "### Colab Brain अभी ऑफ़लाइन है\n\n"
+                    "आपका अस्थायी Cloudflare टनल (`trycloudflare.com`) बंद/एक्सपायर हो गया है।\n\n"
+                    "- **तुरंत ठीक करने के लिए:** Google Colab नोटबुक (`Sakhi_Gemma3_Cloud_Brain.ipynb`) दोबारा चलाएं और **Settings** में नया URL पेस्ट करें।\n"
+                    "- **स्थायी 24/7 विकल्प:** **Settings** में फ़्री **Gemini 2.5 Flash** या **Groq Llama 3.3 70B** API key जोड़ें — तब टनल कभी बंद नहीं होगा।\n"
+                    "- **बिना Colab के भी चल रहे टूल्स:** `search: ...`, `read: https://...`, `py: ...`, `run: ...`, `task: ...`"
+                )
+            elif language == "hinglish":
+                summary = (
+                    "### Colab Brain abhi offline hai\n\n"
+                    "Tumhara temporary `trycloudflare.com` tunnel expire ya disconnect ho gaya hai.\n\n"
+                    "- **Fix (Colab):** `Sakhi_Gemma3_Cloud_Brain.ipynb` ko dobara run karo aur **Settings** mein naya URL update karo.\n"
+                    "- **Best 24/7 fix (kabhi offline nahi):** **Settings** mein free **Gemini 2.5 Flash** ya **Groq Llama 3.3 70B** API key add kar do.\n"
+                    "- **Abhi bina Colab ke bhi chalta hai:** `search: ...`, `read: https://...`, `py: ...`, `run: ...`, `task: ...`"
+                )
+            else:
+                summary = (
+                    "### Colab Brain Is Offline\n\n"
+                    "Your temporary `trycloudflare.com` quick tunnel expired or disconnected (`Name or service not known`).\n\n"
+                    "- **Reconnect Colab:** Re-run `Sakhi_Gemma3_Cloud_Brain.ipynb` and update the URL in **Settings**.\n"
+                    "- **Always-on 24/7 fix:** Add a free **Gemini 2.5 Flash** or **Groq Llama 3.3 70B** API key in **Settings** — zero sleeping tunnels.\n"
+                    "- **Still working right now:** `search: ...`, `read: https://...`, `py: ...`, `run: ...`, `task: ...`, Tasks, and Triggers."
+                )
+            finished = db.finish_run(run["id"], "offline", summary, steps)
+            finished["steps"] = steps
+            finished["mode"] = "offline"
+            db.log_audit(source, "run_unreachable", f"{run['id']} [{mode}] {exc}", ok=False)
+            return {"ok": False, "run": finished, "error": "Colab tunnel unreachable"}
+        summary = f"Run failed ({mode}): {exc}"
+        finished = db.finish_run(run["id"], "error", summary, steps)
+        finished["steps"] = steps
+        finished["mode"] = mode
+        db.log_audit(source, "run_error", f"{run['id']} [{mode}] {exc}", ok=False)
+        return {"ok": False, "run": finished, "error": str(exc)}
     except Exception as exc:
         summary = f"Run failed ({mode}): {exc}"
         finished = db.finish_run(run["id"], "error", summary, steps)
