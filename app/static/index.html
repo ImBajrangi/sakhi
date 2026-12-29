@@ -2,296 +2,465 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Aether Sandbox — Autonomous Agent Control Deck</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Sakhi — Personal AI Workspace</title>
   <link rel="stylesheet" href="./static/styles.css" />
 </head>
 <body>
-  <!-- Remote Backend Connect / Auth Gate (hidden automatically in unauthenticated local dev) -->
+  <!-- Auth Gate (modeled on Kimi login modal — zero secrets baked in) -->
   <div id="authGate" class="auth-gate" hidden>
-    <div class="auth-card">
-      <div class="brand" style="padding:0 0 12px;">
-        <div class="brand-mark" aria-hidden="true">AS</div>
+    <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <div class="auth-head">
+        <div class="rail-brand" aria-hidden="true">S</div>
         <div>
-          <div class="brand-title">Aether Sandbox</div>
-          <div class="brand-sub">Connect to your authenticated Gemma agent backend</div>
+          <h2 id="authTitle">Sign in to Sakhi</h2>
+          <p class="muted">Connect to your private autonomous agent backend</p>
         </div>
       </div>
-      <form id="authForm" class="stack">
+      <form id="authForm" class="stack-sm">
         <div class="field">
           <label for="authApiBase">Backend HTTPS URL</label>
-          <input id="authApiBase" type="text" placeholder="https://your-tunnel.trycloudflare.com" required />
+          <input id="authApiBase" type="text" placeholder="https://your-backend.trycloudflare.com" required autocomplete="off" />
         </div>
         <div class="field">
           <label for="authToken">Access Token</label>
           <input id="authToken" type="password" autocomplete="off" placeholder="Paste AGENT_ACCESS_TOKEN" required />
         </div>
         <button id="btnConnectBackend" class="btn btn-primary full" type="submit">
-          <span class="btn-label">Unlock Control Deck</span>
+          <span class="btn-label">Connect Workspace</span>
         </button>
-        <p id="authErr" class="muted err-text" hidden></p>
+        <p id="authErr" class="err-text" hidden></p>
       </form>
-      <p class="muted" style="margin-top:12px;">Stored only in this browser session — never committed to GitHub or baked into published HTML.</p>
+      <p class="muted auth-foot">Credentials stay strictly in this browser — never committed to GitHub or baked into HTML.</p>
     </div>
   </div>
 
-  <div class="shell">
-    <aside class="sidebar" aria-label="Primary navigation">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">AS</div>
-        <div>
-          <div class="brand-title">Aether Sandbox</div>
-          <div class="brand-sub" id="modeBadge">Checking brain…</div>
-        </div>
+  <!-- Kimi-style Frosted History Overlay -->
+  <div id="historyOverlay" class="history-overlay" hidden>
+    <div class="history-shell" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+      <button id="btnCloseHistory" class="icon-btn history-close" type="button" aria-label="Close history">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+      <h2 id="historyTitle" class="history-heading">Chat History</h2>
+      <div class="history-search-wrap">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="historySearch" type="text" placeholder="Search conversations or messages…" autocomplete="off" />
       </div>
-
-      <nav class="nav">
-        <button class="nav-btn active" data-tab="deck" type="button">Command Deck</button>
-        <button class="nav-btn" data-tab="triggers" type="button">
-          Triggers <span class="pill" id="navTriggerCount">0</span>
+      <div class="history-actions">
+        <button id="btnHistoryNewChat" class="btn btn-primary btn-sm" type="button">
+          <span class="btn-label">+ New Chat</span>
         </button>
-        <button class="nav-btn" data-tab="files" type="button">Sandbox Files</button>
-        <button class="nav-btn" data-tab="memory" type="button">Memory Vault</button>
-        <button class="nav-btn" data-tab="settings" type="button">Audit &amp; Settings</button>
+        <span class="muted" id="historyCount">0 sessions</span>
+      </div>
+      <div id="historyGroups" class="history-groups"></div>
+    </div>
+  </div>
+
+  <!-- Main Workspace -->
+  <div class="app-shell">
+    <!-- Floating Kimi-style Left Icon Rail -->
+    <aside class="icon-rail" aria-label="Primary navigation">
+      <button class="rail-brand" id="btnBrandHome" type="button" title="Sakhi — New Chat" aria-label="New Chat">S</button>
+
+      <nav class="rail-nav">
+        <button class="rail-btn active" data-view="chat" type="button" title="Chat" aria-label="Chat">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/><path d="M12 7v6M9 10h6"/></svg>
+          <span class="rail-label">Chat</span>
+        </button>
+
+        <button class="rail-btn" id="btnOpenHistory" type="button" title="History (Ctrl+K)" aria-label="Chat History">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span class="rail-label">History</span>
+        </button>
+
+        <button class="rail-btn" data-view="tasks" type="button" title="Tasks & Triggers" aria-label="Tasks and Triggers">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M8 13l2.5 2.5L16 10"/></svg>
+          <span class="rail-label">Tasks</span>
+          <span class="rail-badge" id="navTaskBadge" hidden>0</span>
+        </button>
+
+        <button class="rail-btn" data-view="docs" type="button" title="Docs & Sandbox Files" aria-label="Docs and Sandbox Files">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+          <span class="rail-label">Docs</span>
+        </button>
+
+        <button class="rail-btn" data-view="memory" type="button" title="Memory Vault" aria-label="Memory Vault">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 4v10l-7 4-7-4V7z"/><path d="M12 12l7-4M12 12v9M12 12L5 8"/></svg>
+          <span class="rail-label">Memory</span>
+        </button>
       </nav>
 
-      <div class="side-stats">
-        <div class="stat-row">
-          <span>Runs (24h)</span>
-          <strong id="statRuns24">0 / 60</strong>
-        </div>
-        <div class="stat-row">
-          <span>Active triggers</span>
-          <strong id="statActiveTrg">0</strong>
-        </div>
-        <div class="stat-row">
-          <span>Live stream</span>
-          <strong id="sseStatus" class="dot-ok">Connected</strong>
-        </div>
-        <button id="themeToggle" class="btn btn-ghost full" type="button">Switch to Light Mode</button>
-        <button id="btnLock" class="btn btn-ghost full" type="button" hidden>Change Backend / Lock</button>
+      <div class="rail-bottom">
+        <button class="rail-btn" id="themeToggle" type="button" title="Toggle Dark / Light Mode" aria-label="Toggle theme">
+          <svg id="iconSun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+        <button class="rail-btn" data-view="settings" type="button" title="Audit & Settings" aria-label="Audit and Settings">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <button class="rail-avatar" id="btnLock" type="button" title="Lock / Change Backend" aria-label="Lock session">
+          <span id="sseDot" class="sse-dot" aria-hidden="true"></span>
+          U
+        </button>
       </div>
     </aside>
 
-    <main class="main">
-      <header class="topbar">
-        <div>
-          <h1 id="pageTitle">Command Deck</h1>
-          <p class="muted" id="workspacePath">Isolated sandbox workspace</p>
-        </div>
-        <div class="topbar-actions">
-          <button id="btnRefreshAll" class="btn btn-ghost" type="button">
-            <span class="btn-label">Refresh</span>
+    <!-- Center Stage -->
+    <div class="stage-grid" id="stageGrid">
+      <main class="stage-main">
+        <!-- Minimal Kimi Top Bar -->
+        <header class="stage-header">
+          <div class="header-left">
+            <button id="btnHeaderNew" class="icon-btn" type="button" title="New Chat" aria-label="New Chat">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <span class="brain-pill" id="modeBadge">Connecting…</span>
+          </div>
+
+          <button id="btnThreadTitle" class="title-btn" type="button" title="Rename or switch chat">
+            <span id="activeTitle">Sakhi</span>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
           </button>
-        </div>
-      </header>
 
-      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+          <div class="header-right">
+            <button id="btnMobileTheme" class="icon-btn mobile-only" type="button" title="Toggle theme" aria-label="Toggle theme">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/></svg>
+            </button>
+            <button id="btnMobileSettings" class="icon-btn mobile-only" type="button" title="Settings" aria-label="Settings">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
+            </button>
+            <button id="btnRefreshAll" class="icon-btn" type="button" title="Sync workspace" aria-label="Sync workspace">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            </button>
+            <button id="btnToggleSplit" class="icon-btn" type="button" title="Toggle Docs / Trace panel" aria-label="Toggle split panel">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg>
+            </button>
+          </div>
+        </header>
 
-      <!-- TAB 1: COMMAND DECK -->
-      <section class="panel active" id="tab-deck">
-        <div class="card composer-card">
-          <form id="goalForm" class="composer-form">
-            <label for="goalInput" class="sr-only">Goal or daily instruction</label>
-            <textarea
-              id="goalInput"
-              rows="4"
-              placeholder="Give Gemma a task… e.g. 'List workspace files and summarize to logs/summary.txt', 'daily 09:00 check workspace', or 'run: ls -la && date'"
-              required
-            ></textarea>
-            <div class="composer-bar">
-              <div class="chips">
-                <button class="chip" type="button" data-fill="List all files in the sandbox workspace and write a brief status report to logs/status.txt.">Inspect Sandbox</button>
-                <button class="chip" type="button" data-fill="Create a daily trigger at 09:00 named Morning Check that lists workspace files and saves logs/daily_status.txt.">Add Daily 09:00 Trigger</button>
-                <button class="chip" type="button" data-fill="Write file inbox/demo.txt with content: hello from gemma sandbox">Create Test File</button>
-                <button class="chip" type="button" data-fill="List all configured triggers and tell me which ones are enabled or disabled.">List Triggers</button>
-                <button class="chip" type="button" data-fill="Remember key project_name with value Yuga-Setu 3D Cinema and tag cinema.">Save Memory</button>
+        <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+        <!-- VIEW 1: CHAT (Kimi + ChatGPT Hybrid) -->
+        <section class="view active" id="view-chat">
+          <div id="chatScroll" class="chat-scroll">
+            <!-- Kimi+ Empty Home State -->
+            <div id="chatHome" class="home-hub">
+              <div class="home-hero">
+                <div class="home-orb" aria-hidden="true">S</div>
+                <h1>Sakhi Workspace</h1>
+                <p class="home-sub">Your private autonomous AI for formatted docs, code, tasks, and sandboxed automation.</p>
               </div>
-              <button id="btnRunGoal" class="btn btn-primary" type="submit">
-                <span class="btn-label">Execute Goal</span>
-              </button>
-            </div>
-          </form>
-        </div>
 
-        <div class="section-head">
-          <h2>Recent Execution Trace</h2>
-          <span class="muted">Real tool calls &amp; stdout inside the jailed sandbox</span>
-        </div>
-        <div id="runsList" class="stack"></div>
-      </section>
-
-      <!-- TAB 2: TRIGGERS -->
-      <section class="panel" id="tab-triggers">
-        <div class="card">
-          <h2>Create Automated Trigger</h2>
-          <p class="muted mb-sm">Gemma can also create, enable, disable, and fire triggers autonomously using its own tools.</p>
-          <form id="triggerForm" class="grid-form">
-            <div class="field">
-              <label for="trgName">Name</label>
-              <input id="trgName" type="text" placeholder="Morning Health Check" required />
-            </div>
-            <div class="field">
-              <label for="trgType">Trigger Type</label>
-              <select id="trgType">
-                <option value="daily">Daily (HH:MM 24h)</option>
-                <option value="interval">Interval (seconds ≥ 300)</option>
-                <option value="file_watch">File Watch (glob, e.g. inbox/*)</option>
-                <option value="webhook">Webhook (POST /api/hooks/slug)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="trgSpec">Schedule / Pattern</label>
-              <input id="trgSpec" type="text" value="09:00" placeholder="09:00 or 600 or inbox/*" required />
-            </div>
-            <div class="field span-all">
-              <label for="trgGoal">Autonomous Task Goal</label>
-              <input id="trgGoal" type="text" placeholder="Summarize files in inbox/ and save report to logs/summary.txt" required />
-            </div>
-            <div class="field-row span-all">
-              <label class="check-row"><input id="trgEnabled" type="checkbox" checked /> Enabled immediately</label>
-              <button id="btnCreateTrigger" class="btn btn-primary" type="submit">
-                <span class="btn-label">Create Trigger</span>
-              </button>
-            </div>
-          </form>
-        </div>
-
-        <div class="section-head">
-          <h2>Configured Triggers</h2>
-          <span class="muted">Self-managed by Brain &amp; User</span>
-        </div>
-        <div id="triggersList" class="stack"></div>
-      </section>
-
-      <!-- TAB 3: SANDBOX FILES -->
-      <section class="panel" id="tab-files">
-        <div class="split">
-          <div class="card">
-            <div class="split-head">
-              <h2>Workspace Explorer</h2>
-              <div class="btn-group">
-                <button id="btnFileUp" class="btn btn-ghost btn-sm" type="button">Up</button>
-                <button id="btnNewFile" class="btn btn-primary btn-sm" type="button">New File</button>
+              <div class="home-tabs" role="tablist" aria-label="Quick prompt categories">
+                <button class="home-tab active" data-cat="featured" type="button" role="tab">Featured</button>
+                <button class="home-tab" data-cat="tasks" type="button" role="tab">Tasks</button>
+                <button class="home-tab" data-cat="docs" type="button" role="tab">Docs</button>
+                <button class="home-tab" data-cat="code" type="button" role="tab">Code</button>
               </div>
+
+              <div id="homeCards" class="home-grid"></div>
             </div>
-            <p class="muted mb-sm" id="fileCwd">/</p>
-            <div id="filesList" class="file-list"></div>
+
+            <!-- Active Thread Messages -->
+            <div id="messagesList" class="messages-list" hidden></div>
           </div>
 
-          <div class="card">
-            <div class="split-head">
-              <h2 id="editorTitle">File Preview / Editor</h2>
-              <div class="btn-group">
-                <button id="btnDownloadFile" class="btn btn-ghost btn-sm" type="button" disabled>Download</button>
-                <button id="btnDeleteFile" class="btn btn-danger btn-sm" type="button" disabled>Delete</button>
-                <button id="btnSaveFile" class="btn btn-primary btn-sm" type="button">
-                  <span class="btn-label">Save</span>
-                </button>
-              </div>
-            </div>
-            <input id="editorPath" class="mono-input" type="text" placeholder="notes/hello.txt" />
-            <textarea id="editorBody" class="code-area" rows="16" placeholder="Select a file or enter a relative path to create one inside the sandbox…"></textarea>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 4: MEMORY VAULT -->
-      <section class="panel" id="tab-memory">
-        <div class="card">
-          <h2>Save Persistent Memory</h2>
-          <form id="memForm" class="grid-form">
-            <div class="field">
-              <label for="memKey">Key</label>
-              <input id="memKey" type="text" placeholder="daily_focus" required />
-            </div>
-            <div class="field">
-              <label for="memTags">Tags</label>
-              <input id="memTags" type="text" placeholder="cinema, ops" />
-            </div>
-            <div class="field span-all">
-              <label for="memVal">Value</label>
-              <input id="memVal" type="text" placeholder="Check new renders and archive logs every morning." required />
-            </div>
-            <div class="field-row span-all">
-              <span></span>
-              <button id="btnSaveMem" class="btn btn-primary" type="submit">
-                <span class="btn-label">Save Memory</span>
-              </button>
-            </div>
-          </form>
-        </div>
-
-        <div class="section-head">
-          <h2>Stored Memories</h2>
-          <span class="muted">Accessible to Brain via recall() / remember()</span>
-        </div>
-        <div id="memList" class="stack"></div>
-      </section>
-
-      <!-- TAB 5: AUDIT & SETTINGS -->
-      <section class="panel" id="tab-settings">
-        <div class="split">
-          <div class="card">
-            <h2>Brain Provider Settings</h2>
-            <p class="muted mb-sm">Keys are saved strictly to local gitignored <code>.env</code> (<code>chmod 600</code>) and never sent back to the browser.</p>
-            <form id="settingsForm" class="grid-form">
-              <div class="field span-all">
-                <label for="setProvider">Active Provider</label>
-                <select id="setProvider">
-                  <option value="openai_compat">Local Ollama / Gemma 3 4B (Connected)</option>
-                  <option value="gemini">Gemini API (Free Tier)</option>
-                  <option value="groq">Groq API (Free Tier)</option>
-                </select>
-              </div>
-              <div class="field span-all">
-                <label for="setCompatUrl">Ollama / OpenAI-Compat Base URL</label>
-                <input id="setCompatUrl" type="text" placeholder="http://127.0.0.1:11434/v1" />
-              </div>
-              <div class="field span-all">
-                <label for="setCompatModel">Local Model Name</label>
-                <input id="setCompatModel" type="text" placeholder="gemma3:4b" />
-              </div>
-              <div class="field span-all">
-                <label for="setGeminiKey">Gemini API Key <span class="badge-mini" id="geminiKeyState">not set</span></label>
-                <input id="setGeminiKey" type="password" autocomplete="off" placeholder="Leave blank to keep existing key" />
-              </div>
-              <div class="field span-all">
-                <label for="setGeminiModel">Gemini Model</label>
-                <input id="setGeminiModel" type="text" value="gemini-2.5-flash" />
-              </div>
-              <div class="field span-all">
-                <label for="setGroqKey">Groq API Key <span class="badge-mini" id="groqKeyState">not set</span></label>
-                <input id="setGroqKey" type="password" autocomplete="off" placeholder="Leave blank to keep existing key" />
-              </div>
-              <div class="field span-all">
-                <label for="setGroqModel">Groq Model</label>
-                <input id="setGroqModel" type="text" value="llama-3.3-70b-versatile" />
-              </div>
-              <div class="field-row span-all">
-                <span></span>
-                <button id="btnSaveSettings" class="btn btn-primary" type="submit">
-                  <span class="btn-label">Save Settings</span>
-                </button>
+          <!-- Floating Kimi Composer -->
+          <div class="composer-dock">
+            <form id="chatForm" class="composer-pill">
+              <label for="chatInput" class="sr-only">Message Sakhi</label>
+              <textarea
+                id="chatInput"
+                rows="1"
+                placeholder="Ask Sakhi anything — write docs, plan tasks, run sandbox commands…"
+              ></textarea>
+              <div class="composer-foot">
+                <div class="composer-pills">
+                  <button type="button" class="mini-pill" id="btnModelIndicator" title="Switch model in Settings">
+                    <span class="mini-dot"></span>
+                    <span id="composerModelText">Gemma 3 4B</span>
+                  </button>
+                  <button type="button" class="mini-pill" id="btnQuickTasks" title="Open Tasks">
+                    <span>Tasks</span>
+                  </button>
+                  <button type="button" class="mini-pill" id="btnQuickFiles" title="Open Docs panel">
+                    <span>Docs</span>
+                  </button>
+                </div>
+                <div class="composer-send-group">
+                  <button id="btnAddAsTask" class="icon-btn-sm" type="button" title="Save composer text as Task" aria-label="Save as task">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                  </button>
+                  <button id="btnSendChat" class="send-btn" type="submit" aria-label="Send message">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+                  </button>
+                </div>
               </div>
             </form>
+            <div class="composer-caption muted">Isolated sandbox · Runs (24h): <span id="statRuns24">0 / 60</span> · Press Enter to send, Shift+Enter for newline</div>
+          </div>
+        </section>
 
-            <div class="cohost-box">
-              <h3>Measured Oracle VM Capacity (<code>129.203.20.231</code>)</h3>
-              <p class="muted">Live check confirmed <strong>952 MiB total RAM</strong> (Micro <code>x86_64</code>, 3 active <code>ffmpeg</code> streams, 173 GB free disk). Running Gemma 3 4B (~3.3 GB) here would OOM-kill your live streams — so <strong>Gemma 3 4B runs on Google Colab / Cloud GPU</strong> (zero storage on your Mac!) or connect <strong>Gemini / Groq Free Tier</strong> directly above.</p>
+        <!-- VIEW 2: TASKS & TRIGGERS -->
+        <section class="view" id="view-tasks">
+          <div class="view-scroll">
+            <div class="page-head">
+              <div>
+                <h2>Tasks &amp; Automation</h2>
+                <p class="muted">Manage your personal checklist alongside Sakhi's self-managed triggers.</p>
+              </div>
+              <div class="seg-tabs" id="taskFilterTabs">
+                <button class="seg-btn active" data-tfilter="all" type="button">All</button>
+                <button class="seg-btn" data-tfilter="todo" type="button">To Do</button>
+                <button class="seg-btn" data-tfilter="doing" type="button">Doing</button>
+                <button class="seg-btn" data-tfilter="done" type="button">Done</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <form id="taskForm" class="inline-form">
+                <input id="taskTitle" type="text" placeholder="Add a personal task… e.g. Render Shot 04 previs in grayscale mode" required />
+                <select id="taskPriority" aria-label="Priority">
+                  <option value="normal">Normal</option>
+                  <option value="high">High</option>
+                  <option value="low">Low</option>
+                </select>
+                <input id="taskDue" type="date" aria-label="Due date" />
+                <button id="btnCreateTask" class="btn btn-primary" type="submit">
+                  <span class="btn-label">Add Task</span>
+                </button>
+              </form>
+            </div>
+
+            <div id="tasksList" class="stack-sm"></div>
+
+            <div class="section-divider">
+              <h3>Automated Triggers <span class="badge-mini" id="statActiveTrg">0 / 0</span></h3>
+              <span class="muted">Sakhi can create, enable, disable &amp; fire these autonomously</span>
+            </div>
+
+            <div class="card">
+              <form id="triggerForm" class="grid-form">
+                <div class="field">
+                  <label for="trgName">Trigger Name</label>
+                  <input id="trgName" type="text" placeholder="Morning Health Check" required />
+                </div>
+                <div class="field">
+                  <label for="trgType">Type</label>
+                  <select id="trgType">
+                    <option value="daily">Daily (HH:MM)</option>
+                    <option value="interval">Interval (sec ≥ 300)</option>
+                    <option value="file_watch">File Watch (glob)</option>
+                    <option value="webhook">Webhook (slug)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="trgSpec">Schedule / Pattern</label>
+                  <input id="trgSpec" type="text" value="09:00" placeholder="09:00 or 600 or inbox/*" required />
+                </div>
+                <div class="field span-all">
+                  <label for="trgGoal">Autonomous Goal</label>
+                  <input id="trgGoal" type="text" placeholder="List sandbox files and write a concise summary to logs/daily_status.txt" required />
+                </div>
+                <div class="field-row span-all">
+                  <label class="check-row"><input id="trgEnabled" type="checkbox" checked /> Enabled immediately</label>
+                  <button id="btnCreateTrigger" class="btn btn-primary btn-sm" type="submit">
+                    <span class="btn-label">Create Trigger</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <div id="triggersList" class="stack-sm"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: DOCS & SANDBOX FILES -->
+        <section class="view" id="view-docs">
+          <div class="view-scroll">
+            <div class="page-head">
+              <div>
+                <h2>Docs &amp; Sandbox Files</h2>
+                <p class="muted" id="workspacePath">Isolated sandbox workspace</p>
+              </div>
+              <div class="btn-group">
+                <button id="btnDocsUp" class="btn btn-ghost btn-sm" type="button">Up</button>
+                <button id="btnDocsNew" class="btn btn-primary btn-sm" type="button">+ New Doc</button>
+              </div>
+            </div>
+
+            <div class="docs-split">
+              <div class="card">
+                <div class="split-head">
+                  <h3>Explorer</h3>
+                  <span class="muted" id="fileCwd">/</span>
+                </div>
+                <div id="filesList" class="file-list"></div>
+              </div>
+
+              <div class="card docs-editor-card">
+                <div class="split-head">
+                  <div class="seg-tabs">
+                    <button class="seg-btn active" data-docmode="preview" type="button">Preview</button>
+                    <button class="seg-btn" data-docmode="edit" type="button">Edit</button>
+                  </div>
+                  <div class="btn-group">
+                    <button id="btnAskAboutDoc" class="btn btn-ghost btn-sm" type="button" disabled>Ask Sakhi</button>
+                    <button id="btnDownloadFile" class="btn btn-ghost btn-sm" type="button" disabled>Download</button>
+                    <button id="btnDeleteFile" class="btn btn-danger btn-sm" type="button" disabled>Delete</button>
+                    <button id="btnSaveFile" class="btn btn-primary btn-sm" type="button">
+                      <span class="btn-label">Save</span>
+                    </button>
+                  </div>
+                </div>
+                <input id="editorPath" class="mono-input" type="text" placeholder="notes/plan.md" />
+                <div id="docPreview" class="md-body doc-preview-pane"><p class="muted">Select a file on the left or create a new Markdown / code document.</p></div>
+                <textarea id="editorBody" class="code-area" rows="16" hidden placeholder="Write Markdown, JSON, Python, or notes here…"></textarea>
+              </div>
             </div>
           </div>
+        </section>
 
-          <div class="card">
-            <h2>Immutable Audit Log</h2>
-            <p class="muted mb-sm">Every shell command, file write, HTTP fetch, and self-trigger toggle is recorded.</p>
-            <div id="auditList" class="audit-list"></div>
+        <!-- VIEW 4: MEMORY VAULT -->
+        <section class="view" id="view-memory">
+          <div class="view-scroll">
+            <div class="page-head">
+              <div>
+                <h2>Memory Vault</h2>
+                <p class="muted">Persistent facts accessible to Sakhi via <code>remember()</code> and <code>recall()</code>.</p>
+              </div>
+            </div>
+
+            <div class="card">
+              <form id="memForm" class="grid-form">
+                <div class="field">
+                  <label for="memKey">Key</label>
+                  <input id="memKey" type="text" placeholder="daily_focus" required />
+                </div>
+                <div class="field">
+                  <label for="memTags">Tags</label>
+                  <input id="memTags" type="text" placeholder="cinema, ops" />
+                </div>
+                <div class="field span-all">
+                  <label for="memVal">Value</label>
+                  <input id="memVal" type="text" placeholder="Check new renders and archive logs every morning." required />
+                </div>
+                <div class="field-row span-all">
+                  <span></span>
+                  <button id="btnSaveMem" class="btn btn-primary btn-sm" type="submit">
+                    <span class="btn-label">Save Memory</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <div id="memList" class="stack-sm"></div>
           </div>
+        </section>
+
+        <!-- VIEW 5: AUDIT & SETTINGS -->
+        <section class="view" id="view-settings">
+          <div class="view-scroll">
+            <div class="page-head">
+              <div>
+                <h2>Settings &amp; Audit Log</h2>
+                <p class="muted">Provider keys persist strictly in server-side <code>chmod 600</code> runtime config.</p>
+              </div>
+            </div>
+
+            <div class="docs-split">
+              <div class="card">
+                <h3>Brain Provider</h3>
+                <form id="settingsForm" class="grid-form">
+                  <div class="field span-all">
+                    <label for="setProvider">Active Provider</label>
+                    <select id="setProvider">
+                      <option value="openai_compat">Cloud Gemma 3 4B / Ollama (OpenAI-Compat)</option>
+                      <option value="gemini">Gemini API (Free Tier)</option>
+                      <option value="groq">Groq API (Free Tier)</option>
+                    </select>
+                  </div>
+                  <div class="field span-all">
+                    <label for="setCompatUrl">OpenAI-Compat Base URL</label>
+                    <input id="setCompatUrl" type="text" placeholder="https://your-colab-tunnel.trycloudflare.com/v1" />
+                  </div>
+                  <div class="field span-all">
+                    <label for="setCompatModel">Model Name</label>
+                    <input id="setCompatModel" type="text" placeholder="gemma3:4b" />
+                  </div>
+                  <div class="field span-all">
+                    <label for="setGeminiKey">Gemini API Key <span class="badge-mini" id="geminiKeyState">not set</span></label>
+                    <input id="setGeminiKey" type="password" autocomplete="off" placeholder="Leave blank to keep existing key" />
+                  </div>
+                  <div class="field span-all">
+                    <label for="setGeminiModel">Gemini Model</label>
+                    <input id="setGeminiModel" type="text" value="gemini-2.5-flash" />
+                  </div>
+                  <div class="field span-all">
+                    <label for="setGroqKey">Groq API Key <span class="badge-mini" id="groqKeyState">not set</span></label>
+                    <input id="setGroqKey" type="password" autocomplete="off" placeholder="Leave blank to keep existing key" />
+                  </div>
+                  <div class="field span-all">
+                    <label for="setGroqModel">Groq Model</label>
+                    <input id="setGroqModel" type="text" value="llama-3.3-70b-versatile" />
+                  </div>
+                  <div class="field-row span-all">
+                    <span id="sseStatus" class="dot-ok muted">Live stream connected</span>
+                    <button id="btnSaveSettings" class="btn btn-primary btn-sm" type="submit">
+                      <span class="btn-label">Save Settings</span>
+                    </button>
+                  </div>
+                </form>
+
+                <div class="cohost-box">
+                  <h3>Oracle VM &amp; Cloud Brain Topology</h3>
+                  <p class="muted">Lightweight FastAPI backend runs 24/7 on Oracle Micro (<code>952 MiB</code> RAM, keeping your <strong>2 active YouTube live streams</strong> untouched). <strong>Gemma 3 4B</strong> runs on Google Colab T4 GPU — zero local Mac storage or daemons.</p>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>Immutable Audit Log</h3>
+                <p class="muted mb-sm">Every shell command, file op, task mutation, and trigger event.</p>
+                <div id="auditList" class="audit-list"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Kimi-style Right Split Panel (Docs / Tool Trace / Quick Files) -->
+      <aside class="split-drawer" id="splitDrawer" hidden aria-label="Document and Source Panel">
+        <div class="split-drawer-head">
+          <div class="seg-tabs">
+            <button class="seg-btn active" data-spane="artifact" type="button">Doc</button>
+            <button class="seg-btn" data-spane="trace" type="button">Trace</button>
+            <button class="seg-btn" data-spane="files" type="button">Files</button>
+          </div>
+          <button id="btnCloseSplit" class="icon-btn-sm" type="button" aria-label="Close panel">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
         </div>
-      </section>
-    </main>
+        <div id="splitPaneContent" class="split-drawer-body"></div>
+      </aside>
+    </div>
   </div>
 
+  <!-- Rename Thread Modal -->
+  <div id="renameModal" class="modal-backdrop" hidden>
+    <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="renameTitle">
+      <h3 id="renameTitle" class="mb-sm">Rename Conversation</h3>
+      <form id="renameForm" class="stack-sm">
+        <input id="renameInput" type="text" maxlength="80" required />
+        <div class="btn-group" style="justify-content:flex-end;">
+          <button id="btnCancelRename" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+          <button id="btnSaveRename" class="btn btn-primary btn-sm" type="submit">
+            <span class="btn-label">Save</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="./static/markdown.js" type="module"></script>
   <script src="./static/app.js" type="module"></script>
 </body>
 </html>

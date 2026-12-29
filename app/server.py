@@ -93,19 +93,50 @@ async def lifespan(_: FastAPI):
         await engine.stop()
 
 
-app = FastAPI(title="Aether Agent Sandbox", lifespan=lifespan)
+app = FastAPI(title="Sakhi Personal AI Sandbox", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins(),
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
 
 class GoalPayload(BaseModel):
     goal: str = Field(min_length=1, max_length=2000)
+
+
+class ThreadCreatePayload(BaseModel):
+    title: str = Field(default="New Chat", max_length=80)
+
+
+class ThreadPatchPayload(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=80)
+    pinned: Optional[bool] = None
+
+
+class ChatPayload(BaseModel):
+    thread_id: Optional[str] = None
+    message: str = Field(min_length=1, max_length=4000)
+
+
+class TaskCreatePayload(BaseModel):
+    title: str = Field(min_length=1, max_length=140)
+    notes: str = Field(default="", max_length=2000)
+    priority: str = Field(default="normal", pattern="^(low|normal|high)$")
+    due_date: str = Field(default="", max_length=32)
+    linked_trigger_id: Optional[str] = None
+
+
+class TaskPatchPayload(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=140)
+    notes: Optional[str] = Field(default=None, max_length=2000)
+    priority: Optional[str] = Field(default=None, pattern="^(low|normal|high)$")
+    status: Optional[str] = Field(default=None, pattern="^(todo|doing|done)$")
+    due_date: Optional[str] = Field(default=None, max_length=32)
+    linked_trigger_id: Optional[str] = None
 
 
 class TriggerPayload(BaseModel):
@@ -152,8 +183,133 @@ async def get_state() -> Dict[str, Any]:
         "runs": db.list_runs(25),
         "memories": db.list_memories(),
         "audit": db.list_audit(60),
+        "threads": db.list_threads(limit=60),
+        "tasks": db.list_tasks(),
         "runs_last_24h": db.count_runs_last_24h(),
     }
+
+
+@app.get("/api/threads", dependencies=[Depends(require_auth)])
+async def api_list_threads(q: str = ""):
+    return {"threads": db.list_threads(q)}
+
+
+@app.post("/api/threads", dependencies=[Depends(require_auth)])
+async def api_create_thread(payload: ThreadCreatePayload):
+    thr = db.create_thread(payload.title)
+    engine.notify_change()
+    return {"ok": True, "thread": thr}
+
+
+@app.patch("/api/threads/{tid}", dependencies=[Depends(require_auth)])
+async def api_patch_thread(tid: str, payload: ThreadPatchPayload):
+    thr = db.update_thread(tid, title=payload.title, pinned=payload.pinned)
+    if not thr:
+        raise HTTPException(status_code=404, detail="Thread not found")
+    engine.notify_change()
+    return {"ok": True, "thread": thr}
+
+
+@app.delete("/api/threads/{tid}", dependencies=[Depends(require_auth)])
+async def api_delete_thread(tid: str):
+    ok = db.delete_thread(tid)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Thread not found")
+    engine.notify_change()
+    return {"ok": True}
+
+
+@app.get("/api/threads/{tid}/messages", dependencies=[Depends(require_auth)])
+async def api_thread_messages(tid: str):
+    thr = db.get_thread(tid)
+    if not thr:
+        raise HTTPException(status_code=404, detail="Thread not found")
+    return {"thread": thr, "messages": db.list_messages(tid)}
+
+
+@app.post("/api/chat", dependencies=[Depends(require_auth)])
+async def api_chat(payload: ChatPayload):
+    text = payload.message.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Message cannot be empty.")
+    thr = db.get_thread(payload.thread_id) if payload.thread_id else None
+    if not thr:
+        auto_title = text.splitlines()[0][:54].strip() or "New Chat"
+        thr = db.create_thread(auto_title)
+    else:
+        existing_msgs = db.list_messages(thr["id"], limit=1)
+        if not existing_msgs and thr["title"] in ("New Chat", "Untitled Chat"):
+            thr = db.update_thread(thr["id"], title=text.splitlines()[0][:54].strip() or "New Chat") or thr
+
+    prior = db.list_messages(thr["id"], limit=10)
+    user_msg = db.add_message(thr["id"], "user", text)
+
+    res = await asyncio.to_thread(
+        run_goal,
+        goal=text,
+        source="chat",
+        history=prior,
+        on_fire_trigger=lambda tid: engine.fire_trigger_sync(tid, source="chain:chat"),
+        on_change=engine.notify_change,
+    )
+    run_obj = res.get("run") or {}
+    assistant_text = run_obj.get("summary") or res.get("summary") or res.get("error") or "Done."
+    meta = {
+        "status": run_obj.get("status") or ("ok" if res.get("ok") else "error"),
+        "mode": run_obj.get("mode") or "",
+        "steps": run_obj.get("steps") or [],
+        "ok": bool(res.get("ok")),
+    }
+    assistant_msg = db.add_message(thr["id"], "assistant", assistant_text, run_id=run_obj.get("id"), meta=meta)
+    engine.broadcast("run_completed", {"ok": res.get("ok"), "thread_id": thr["id"], "run": run_obj})
+    return {
+        "ok": bool(res.get("ok")),
+        "thread": db.get_thread(thr["id"]) or thr,
+        "user_message": user_msg,
+        "assistant_message": assistant_msg,
+        "run": run_obj,
+    }
+
+
+@app.get("/api/tasks", dependencies=[Depends(require_auth)])
+async def api_list_tasks(status: str = ""):
+    return {"tasks": db.list_tasks(status)}
+
+
+@app.post("/api/tasks", dependencies=[Depends(require_auth)])
+async def api_create_task(payload: TaskCreatePayload):
+    task = db.create_task(payload.title, payload.notes, payload.priority, payload.due_date, payload.linked_trigger_id)
+    db.log_audit("user", "task_created", f"{task['id']} ({task['title']})", ok=True)
+    engine.notify_change()
+    return {"ok": True, "task": task}
+
+
+@app.patch("/api/tasks/{task_id}", dependencies=[Depends(require_auth)])
+async def api_patch_task(task_id: str, payload: TaskPatchPayload):
+    task = db.update_task(
+        task_id,
+        title=payload.title,
+        notes=payload.notes,
+        priority=payload.priority,
+        status=payload.status,
+        due_date=payload.due_date,
+        linked_trigger_id=payload.linked_trigger_id,
+    )
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    db.log_audit("user", "task_updated", f"{task_id} status={task['status']}", ok=True)
+    engine.notify_change()
+    return {"ok": True, "task": task}
+
+
+@app.delete("/api/tasks/{task_id}", dependencies=[Depends(require_auth)])
+async def api_delete_task(task_id: str):
+    ok = db.delete_task(task_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Task not found")
+    db.log_audit("user", "task_deleted", task_id, ok=True)
+    engine.notify_change()
+    return {"ok": True}
 
 
 @app.get("/api/events", dependencies=[Depends(require_auth)])

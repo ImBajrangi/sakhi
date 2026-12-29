@@ -12,12 +12,14 @@ from . import db
 from .sandbox_tools import TOOL_SPECS, WORKSPACE_ROOT, execute_tool
 
 SYSTEM_PROMPT = (
-    "You are an autonomous personal operations agent living inside an isolated workspace sandbox. "
+    "You are Sakhi, an autonomous personal AI assistant and operations agent living inside an isolated workspace sandbox. "
     "You have a real Body (shell commands, file ops, read-only public HTTP fetch, persistent memory) "
     "and full control over your own Trigger Engine (create_trigger, enable_trigger, disable_trigger, "
     "fire_trigger, list_triggers, delete_trigger). "
     "Work directly and efficiently without asking unnecessary permission inside the sandbox. "
-    "Keep outputs concise and factual, verify your actions with tools, and save useful facts to memory."
+    "Format final answers in crisp, readable Markdown: use clear headings, bullet lists, compact tables, "
+    "and properly fenced code blocks with language identifiers (e.g. ```python, ```bash, ```json). "
+    "Verify actions with tools and save useful facts to memory."
 )
 
 JSON_TOOLS_SYSTEM_PROMPT = (
@@ -92,11 +94,33 @@ def _extract_json_tool_call(text: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _run_gemini(goal: str, steps_out: List[Dict[str, Any]], max_steps: int, fire_cb, change_cb) -> str:
+def _trim_history(history: Optional[List[Dict[str, Any]]], max_msgs: int = 8) -> List[Dict[str, str]]:
+    if not history:
+        return []
+    out: List[Dict[str, str]] = []
+    for item in history[-max_msgs:]:
+        role = item.get("role")
+        content = str(item.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            out.append({"role": role, "content": content[:2400]})
+    return out
+
+
+def _run_gemini(
+    goal: str,
+    steps_out: List[Dict[str, Any]],
+    max_steps: int,
+    fire_cb,
+    change_cb,
+    history: Optional[List[Dict[str, Any]]] = None,
+) -> str:
     api_key = os.environ["GEMINI_API_KEY"]
     model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    contents: List[Dict[str, Any]] = [{"role": "user", "parts": [{"text": goal}]}]
+    contents: List[Dict[str, Any]] = []
+    for h in _trim_history(history):
+        contents.append({"role": "model" if h["role"] == "assistant" else "user", "parts": [{"text": h["content"]}]})
+    contents.append({"role": "user", "parts": [{"text": goal}]})
 
     with httpx.Client(timeout=45.0) as client:
         for _ in range(max_steps):
@@ -144,17 +168,21 @@ def _run_openai_compat(
     max_steps: int,
     fire_cb,
     change_cb,
+    history: Optional[List[Dict[str, Any]]] = None,
 ) -> str:
     url = base_url.rstrip("/") + "/chat/completions"
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
+    prior = _trim_history(history)
+
     # Gemma 3 / local Ollama models execute tool calls most reliably via structured JSON protocol!
     use_json_mode = "gemma" in model.lower() or "127.0.0.1" in base_url or "localhost" in base_url
     if use_json_mode:
         messages: List[Dict[str, Any]] = [
             {"role": "system", "content": JSON_TOOLS_SYSTEM_PROMPT},
+            *prior,
             {"role": "user", "content": goal},
         ]
         with httpx.Client(timeout=120.0) as client:
@@ -187,6 +215,7 @@ def _run_openai_compat(
     # Native OpenAI function calling (Groq Llama 3.3 70B etc.)
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
+        *prior,
         {"role": "user", "content": goal},
     ]
     openai_tools = [{"type": "function", "function": t} for t in TOOL_SPECS]
@@ -279,6 +308,7 @@ def run_goal(
     trigger_name: Optional[str] = None,
     on_fire_trigger: Optional[Callable[[str], Dict[str, Any]]] = None,
     on_change: Optional[Callable[[], None]] = None,
+    history: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     max_daily = int(os.environ.get("MAX_DAILY_RUNS", "60"))
     if db.count_runs_last_24h() >= max_daily:
@@ -292,7 +322,7 @@ def run_goal(
 
     try:
         if mode == "gemini":
-            summary = _run_gemini(goal, steps, max_steps, on_fire_trigger, on_change)
+            summary = _run_gemini(goal, steps, max_steps, on_fire_trigger, on_change, history=history)
         elif mode == "groq":
             summary = _run_openai_compat(
                 "https://api.groq.com/openai/v1",
@@ -304,6 +334,7 @@ def run_goal(
                 max_steps,
                 on_fire_trigger,
                 on_change,
+                history=history,
             )
         elif mode == "openai_compat":
             model_name = os.environ.get("OPENAI_COMPAT_MODEL", "gemma3:4b")
@@ -317,6 +348,7 @@ def run_goal(
                 max_steps,
                 on_fire_trigger,
                 on_change,
+                history=history,
             )
         else:
             summary = _run_offline_local(goal, steps, on_fire_trigger, on_change)
