@@ -1,0 +1,17 @@
+.env
+data/
+sandbox_workspace/
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.log
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+!.env.example
+
+dist/
+.wrangler/

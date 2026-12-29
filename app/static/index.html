@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aether Sandbox — Autonomous Agent Control Deck</title>
+  <link rel="stylesheet" href="./static/styles.css" />
+</head>
+<body>
+  <!-- Remote Backend Connect / Auth Gate (hidden automatically in unauthenticated local dev) -->
+  <div id="authGate" class="auth-gate" hidden>
+    <div class="auth-card">
+      <div class="brand" style="padding:0 0 12px;">
+        <div class="brand-mark" aria-hidden="true">AS</div>
+        <div>
+          <div class="brand-title">Aether Sandbox</div>
+          <div class="brand-sub">Connect to your authenticated Gemma agent backend</div>
+        </div>
+      </div>
+      <form id="authForm" class="stack">
+        <div class="field">
+          <label for="authApiBase">Backend HTTPS URL</label>
+          <input id="authApiBase" type="text" placeholder="https://your-tunnel.trycloudflare.com" required />
+        </div>
+        <div class="field">
+          <label for="authToken">Access Token</label>
+          <input id="authToken" type="password" autocomplete="off" placeholder="Paste AGENT_ACCESS_TOKEN" required />
+        </div>
+        <button id="btnConnectBackend" class="btn btn-primary full" type="submit">
+          <span class="btn-label">Unlock Control Deck</span>
+        </button>
+        <p id="authErr" class="muted err-text" hidden></p>
+      </form>
+      <p class="muted" style="margin-top:12px;">Stored only in this browser session — never committed to GitHub or baked into published HTML.</p>
+    </div>
+  </div>
+
+  <div class="shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">AS</div>
+        <div>
+          <div class="brand-title">Aether Sandbox</div>
+          <div class="brand-sub" id="modeBadge">Checking brain…</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="deck" type="button">Command Deck</button>
+        <button class="nav-btn" data-tab="triggers" type="button">
+          Triggers <span class="pill" id="navTriggerCount">0</span>
+        </button>
+        <button class="nav-btn" data-tab="files" type="button">Sandbox Files</button>
+        <button class="nav-btn" data-tab="memory" type="button">Memory Vault</button>
+        <button class="nav-btn" data-tab="settings" type="button">Audit &amp; Settings</button>
+      </nav>
+
+      <div class="side-stats">
+        <div class="stat-row">
+          <span>Runs (24h)</span>
+          <strong id="statRuns24">0 / 60</strong>
+        </div>
+        <div class="stat-row">
+          <span>Active triggers</span>
+          <strong id="statActiveTrg">0</strong>
+        </div>
+        <div class="stat-row">
+          <span>Live stream</span>
+          <strong id="sseStatus" class="dot-ok">Connected</strong>
+        </div>
+        <button id="themeToggle" class="btn btn-ghost full" type="button">Switch to Light Mode</button>
+        <button id="btnLock" class="btn btn-ghost full" type="button" hidden>Change Backend / Lock</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">Command Deck</h1>
+          <p class="muted" id="workspacePath">Isolated sandbox workspace</p>
+        </div>
+        <div class="topbar-actions">
+          <button id="btnRefreshAll" class="btn btn-ghost" type="button">
+            <span class="btn-label">Refresh</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+      <!-- TAB 1: COMMAND DECK -->
+      <section class="panel active" id="tab-deck">
+        <div class="card composer-card">
+          <form id="goalForm" class="composer-form">
+            <label for="goalInput" class="sr-only">Goal or daily instruction</label>
+            <textarea
+              id="goalInput"
+              rows="3"
+              placeholder="Give Gemma a task… e.g. 'List the workspace files and create a summary in logs/summary.txt' or 'Create a daily trigger at 09:00 to check workspace files' or 'run: ls -la && date'"
+              required
+            ></textarea>
+            <div class="composer-bar">
+              <div class="chips">
+                <button class="chip" type="button" data-fill="List all files in the sandbox workspace and write a brief status report to logs/status.txt.">Inspect Sandbox</button>
+                <button class="chip" type="button" data-fill="Create a daily trigger at 09:00 named Morning Check that lists workspace files and saves logs/daily_status.txt.">Add Daily 09:00 Trigger</button>
+                <button class="chip" type="button" data-fill="Write file inbox/demo.txt with content: hello from gemma sandbox">Create Test File</button>
+                <button class="chip" type="button" data-fill="List all configured triggers and tell me which ones are enabled or disabled.">List Triggers</button>
+                <button class="chip" type="button" data-fill="Remember key project_name with value Yuga-Setu 3D Cinema and tag cinema.">Save Memory</button>
+              </div>
+              <button id="btnRunGoal" class="btn btn-primary" type="submit">
+                <span class="btn-label">Execute Goal</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <div class="section-head">
+          <h2>Recent Execution Trace</h2>
+          <span class="muted">Real tool calls &amp; stdout inside the jailed sandbox</span>
+        </div>
+        <div id="runsList" class="stack"></div>
+      </section>
+
+      <!-- TAB 2: TRIGGERS -->
+      <section class="panel" id="tab-triggers">
+        <div class="card">
+          <h2>Create Automated Trigger</h2>
+          <p class="muted mb-sm">Gemma can also create, enable, disable, and fire triggers autonomously using its own tools.</p>
+          <form id="triggerForm" class="grid-form">
+            <div class="field">
+              <label for="trgName">Name</label>
+              <input id="trgName" type="text" placeholder="Morning Health Check" required />
+            </div>
+            <div class="field">
+              <label for="trgType">Trigger Type</label>
+              <select id="trgType">
+                <option value="daily">Daily (HH:MM 24h)</option>
+                <option value="interval">Interval (seconds ≥ 300)</option>
+                <option value="file_watch">File Watch (glob, e.g. inbox/*)</option>
+                <option value="webhook">Webhook (POST /api/hooks/slug)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="trgSpec">Schedule / Pattern</label>
+              <input id="trgSpec" type="text" value="09:00" placeholder="09:00 or 600 or inbox/*" required />
+            </div>
+            <div class="field span-all">
+              <label for="trgGoal">Autonomous Task Goal</label>
+              <input id="trgGoal" type="text" placeholder="Summarize files in inbox/ and save report to logs/summary.txt" required />
+            </div>
+            <div class="field-row span-all">
+              <label class="check-row"><input id="trgEnabled" type="checkbox" checked /> Enabled immediately</label>
+              <button id="btnCreateTrigger" class="btn btn-primary" type="submit">
+                <span class="btn-label">Create Trigger</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <div class="section-head">
+          <h2>Configured Triggers</h2>
+          <span class="muted">Self-managed by Brain &amp; User</span>
+        </div>
+        <div id="triggersList" class="stack"></div>
+      </section>
+
+      <!-- TAB 3: SANDBOX FILES -->
+      <section class="panel" id="tab-files">
+        <div class="split">
+          <div class="card">
+            <div class="split-head">
+              <h2>Workspace Explorer</h2>
+              <div class="btn-group">
+                <button id="btnFileUp" class="btn btn-ghost btn-sm" type="button">Up</button>
+                <button id="btnNewFile" class="btn btn-primary btn-sm" type="button">New File</button>
+              </div>
+            </div>
+            <p class="muted mb-sm" id="fileCwd">/</p>
+            <div id="filesList" class="file-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="split-head">
+              <h2 id="editorTitle">File Preview / Editor</h2>
+              <div class="btn-group">
+                <button id="btnDownloadFile" class="btn btn-ghost btn-sm" type="button" disabled>Download</button>
+                <button id="btnDeleteFile" class="btn btn-danger btn-sm" type="button" disabled>Delete</button>
+                <button id="btnSaveFile" class="btn btn-primary btn-sm" type="button">
+                  <span class="btn-label">Save</span>
+                </button>
+              </div>
+            </div>
+            <input id="editorPath" class="mono-input" type="text" placeholder="notes/hello.txt" />
+            <textarea id="editorBody" class="code-area" rows="16" placeholder="Select a file or enter a relative path to create one inside the sandbox…"></textarea>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: MEMORY VAULT -->
+      <section class="panel" id="tab-memory">
+        <div class="card">
+          <h2>Save Persistent Memory</h2>
+          <form id="memForm" class="grid-form">
+            <div class="field">
+              <label for="memKey">Key</label>
+              <input id="memKey" type="text" placeholder="daily_focus" required />
+            </div>
+            <div class="field">
+              <label for="memTags">Tags</label>
+              <input id="memTags" type="text" placeholder="cinema, ops" />
+            </div>
+            <div class="field span-all">
+              <label for="memVal">Value</label>
+              <input id="memVal" type="text" placeholder="Check new renders and archive logs every morning." required />
+            </div>
+            <div class="field-row span-all">
+              <span></span>
+              <button id="btnSaveMem" class="btn btn-primary" type="submit">
+                <span class="btn-label">Save Memory</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <div class="section-head">
+          <h2>Stored Memories</h2>
+          <span class="muted">Accessible to Brain via recall() / remember()</span>
+        </div>
+        <div id="memList" class="stack"></div>
+      </section>
+
+      <!-- TAB 5: AUDIT & SETTINGS -->
+      <section class="panel" id="tab-settings">
+        <div class="split">
+          <div class="card">
+            <h2>Brain Provider Settings</h2>
+            <p class="muted mb-sm">Keys are saved strictly to local gitignored <code>.env</code> (<code>chmod 600</code>) and never sent back to the browser.</p>
+            <form id="settingsForm" class="grid-form">
+              <div class="field span-all">
+                <label for="setProvider">Active Provider</label>
+                <select id="setProvider">
+                  <option value="openai_compat">Local Ollama / Gemma 3 4B (Connected)</option>
+                  <option value="gemini">Gemini API (Free Tier)</option>
+                  <option value="groq">Groq API (Free Tier)</option>
+                </select>
+              </div>
+              <div class="field span-all">
+                <label for="setCompatUrl">Ollama / OpenAI-Compat Base URL</label>
+                <input id="setCompatUrl" type="text" placeholder="http://127.0.0.1:11434/v1" />
+              </div>
+              <div class="field span-all">
+                <label for="setCompatModel">Local Model Name</label>
+                <input id="setCompatModel" type="text" placeholder="gemma3:4b" />
+              </div>
+              <div class="field span-all">
+                <label for="setGeminiKey">Gemini API Key <span class="badge-mini" id="geminiKeyState">not set</span></label>
+                <input id="setGeminiKey" type="password" autocomplete="off" placeholder="Leave blank to keep existing key" />
+              </div>
+              <div class="field span-all">
+                <label for="setGeminiModel">Gemini Model</label>
+                <input id="setGeminiModel" type="text" value="gemini-2.5-flash" />
+              </div>
+              <div class="field span-all">
+                <label for="setGroqKey">Groq API Key <span class="badge-mini" id="groqKeyState">not set</span></label>
+                <input id="setGroqKey" type="password" autocomplete="off" placeholder="Leave blank to keep existing key" />
+              </div>
+              <div class="field span-all">
+                <label for="setGroqModel">Groq Model</label>
+                <input id="setGroqModel" type="text" value="llama-3.3-70b-versatile" />
+              </div>
+              <div class="field-row span-all">
+                <span></span>
+                <button id="btnSaveSettings" class="btn btn-primary" type="submit">
+                  <span class="btn-label">Save Settings</span>
+                </button>
+              </div>
+            </form>
+
+            <div class="cohost-box">
+              <h3>Measured Oracle VM Capacity (`129.203.20.231`)</h3>
+              <p class="muted">Live check confirmed <strong>952 MiB total RAM</strong> (Micro `x86_64`, 3 active `ffmpeg` streams, 173 GB free disk). Running Gemma 3 4B (~3.3 GB) there would OOM-kill your live streams — so <strong>Gemma 3 4B runs safely on your Mac M1 (`8 GB`)</strong> behind Bearer auth + HTTPS tunnel.</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Immutable Audit Log</h2>
+            <p class="muted mb-sm">Every shell command, file write, HTTP fetch, and self-trigger toggle is recorded.</p>
+            <div id="auditList" class="audit-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./static/app.js" type="module"></script>
+</body>
+</html>

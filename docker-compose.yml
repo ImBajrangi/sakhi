@@ -1,0 +1,24 @@
+services:
+  agent-sandbox:
+    build: .
+    container_name: aether-agent-sandbox
+    restart: unless-stopped
+    # Strictly cap resources so Oracle Always-Free 24/7 YouTube streaming is 100% protected!
+    cpus: "1.0"
+    mem_limit: "1536m"
+    memswap_limit: "1536m"
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - .env
+    # Bind strictly to localhost — access remotely over SSH tunnel (never expose raw port 8787!)
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ./sandbox_workspace:/workspace
+      - ./data:/srv/agent/data
