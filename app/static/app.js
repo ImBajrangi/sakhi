@@ -881,8 +881,6 @@ document.querySelectorAll('.home-tab').forEach((tab) => {
     state.homeCat = tab.dataset.cat;
     document.querySelectorAll('.home-tab').forEach((t) => t.classList.toggle('active', t === tab));
     renderHomeCards();
-  if ($('btnMobileSettings')) $('btnMobileSettings').onclick = () => switchView('settings');
-  if ($('btnMobileTheme')) $('btnMobileTheme').onclick = () => $('themeToggle').click();
   };
 });
 
@@ -1066,6 +1064,8 @@ $('settingsForm').onsubmit = (e) => {
 
 // Boot
 renderHomeCards();
+if ($('btnMobileSettings')) $('btnMobileSettings').onclick = () => switchView('settings');
+if ($('btnMobileTheme')) $('btnMobileTheme').onclick = () => $('themeToggle').click();
 if (isRemoteHost && (!state.apiBase || !state.token)) {
   showAuthGate();
 } else {
